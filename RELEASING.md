@@ -1,6 +1,27 @@
 # Releasing
 
-## Through CM (the usual way)
+## Dimentium/lorebook fork (GitHub Releases only)
+
+Push the `v<version>` tag to the fork. The `release` workflow builds Linux x86_64 and ARM64 and creates a draft with both archives and their SHA-256 files. Hosted macOS runners can time out before a build starts, so finish the draft on a Mac with Xcode Command Line Tools, Rust and `gh` logged in with write access:
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+scripts/release_macos.sh v0.2.0+dk.2  # example: use the actual tag
+```
+
+The script builds both macOS binaries from the local tag, not the working tree. It checks the remote commit and Linux asset names, uploads the macOS archives and checksums, then publishes the draft. If interrupted, rerun it while the release is still a draft. Do not run the upstream CM deploy for fork builds.
+
+For `v0.2.0+dk.1` only, the tag predates this workflow. To recover the Linux artifacts before they expire, create the draft first without moving the tag:
+
+```sh
+dist=$(mktemp -d)
+gh run download 51971758301 -R Dimentium/lorebook --dir "$dist" --pattern '*-unknown-linux-gnu'
+git show v0.2.0+dk.1:CHANGELOG.md | awk '/^## / {if (++n == 2) exit; next} n' > "$dist/notes.md"
+gh release create v0.2.0+dk.1 -R Dimentium/lorebook "$dist"/*/*.tar.gz* --draft --verify-tag --title 'lorebook 0.2.0+dk.1' --notes-file "$dist/notes.md"
+scripts/release_macos.sh v0.2.0+dk.1
+```
+
+## Upstream: through CM (the usual way)
 
 A release is an ordinary task: it sets the new version in `Cargo.toml` (`[workspace.package]` and the `lorebook-core`
 entry of `[workspace.dependencies]`), updates `Cargo.lock` (`cargo update --workspace`) and renames `## Unreleased` in
