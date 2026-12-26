@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0+dk.1
+
+- This fork of lorebook 0.2.0 gives each nested `lorebook.toml` its own SQLite store. A worktree can now hold
+  several memories with the same record keys. The root store and the Git export format do not change.
+
 ## 0.2.0
 
 - **`lb check` finds every similar pair, in any order of the keys.** It could miss a pair whose words are usual in one record
