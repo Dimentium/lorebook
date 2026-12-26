@@ -714,6 +714,63 @@ fn a_pair_that_a_conflict_links_is_not_reported_again() {
 }
 
 #[test]
+fn a_log_and_the_decision_made_from_it_may_be_alike() {
+    const LOG: &str = "\n[kinds.log]\nfolder = \"log\"\nkey = \"log-{slug}\"\n";
+    for (skip, from_log) in [(true, false), (true, true), (false, false)] {
+        let c = Config::parse(&format!("{CFG}{LOG}skip_similar_why = {skip}\n")).unwrap();
+        let mut s = Store::in_memory(&c).unwrap();
+        let log = New {
+            slug: Some("backup".into()),
+            ..new("log", BACKUP.0, BACKUP.1)
+        };
+        s.add(&c, log).unwrap();
+        let alike = new("decision", BACKUP_AGAIN.0, BACKUP_AGAIN.1);
+        let expected: &[&str] = if skip { &[] } else { &["log-backup"] };
+        if from_log {
+            // The why is in the log: without a link the decision is reported.
+            let w = s.add_diagnosed(&c, alike, None).unwrap();
+            assert_eq!(found(&w), ["log-backup"]);
+            let base = s.record("log-backup").unwrap().version;
+            let why = Edit {
+                why: Some(list(&["d-0001"])),
+                ..body(BACKUP.1)
+            };
+            let w = s.edit_diagnosed(&c, "log-backup", &base, why, None).unwrap();
+            assert_eq!(found(&w), expected);
+        } else {
+            let why = list(&["log-backup"]);
+            let w = s.add_diagnosed(&c, New { why, ..alike }, None).unwrap();
+            assert_eq!(found(&w), expected);
+            // An edit of the log: the why is in the other record.
+            let base = s.record("log-backup").unwrap().version;
+            let text = format!("{} Seen on Monday.", BACKUP.1);
+            let w = s.edit_diagnosed(&c, "log-backup", &base, body(&text), None).unwrap();
+            assert_eq!(found(&w), if skip { vec![] } else { vec!["d-0001"] });
+        }
+        let d = tempfile::tempdir().unwrap();
+        s.write_export(d.path(), &s.export(&c).unwrap()).unwrap();
+        let co = Checkout::open(d.path(), &c);
+        let checked = check_diagnosed(&c, d.path(), &co, None, None).unwrap();
+        assert_eq!(checked.audit.similar, s.audit(None).unwrap().similar);
+        assert_eq!(checked.audit.similar.len(), usize::from(!skip));
+        if !skip || from_log {
+            continue;
+        }
+
+        // Two decisions from one log are still compared with each other.
+        let why = list(&["log-backup"]);
+        let copy = New {
+            why,
+            ..new("decision", BACKUP.0, BACKUP.1)
+        };
+        assert_eq!(found(&s.add_diagnosed(&c, copy, None).unwrap()), ["d-0001"]);
+        let pairs = s.audit(None).unwrap().similar;
+        let keys: Vec<_> = pairs.iter().map(|p| p.keys.clone()).collect();
+        assert_eq!(keys, [["d-0001".to_string(), "d-0002".to_string()]]);
+    }
+}
+
+#[test]
 fn an_old_store_opens_with_the_same_export() {
     let d = tempfile::tempdir().unwrap();
     let path = d.path().join("store.db");

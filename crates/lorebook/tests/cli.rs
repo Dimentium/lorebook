@@ -194,3 +194,98 @@ fn search_and_context() {
     assert!(ctx["tokens"].as_u64().unwrap() <= 200);
     assert_eq!(lb(p, &["context", "README.md"]).status.code(), Some(6));
 }
+
+#[test]
+fn extra_fields_are_added_changed_and_removed() {
+    let d = project();
+    let p = d.path();
+    let mut add = vec!["add", "--title", "Use SQLite", "--text", "SQLite is the store."];
+    add.extend([
+        "--extra",
+        "ticket=SHOP-12",
+        "--extra",
+        "tag=a = b",
+        "--extra",
+        "tag=two",
+    ]);
+    let version = json(p, &add)["version"].as_str().unwrap().to_string();
+    let extra = || json(p, &["show", "d-0001"])["record"]["extra"].clone();
+    assert_eq!(
+        extra(),
+        serde_json::json!({ "ticket": "SHOP-12", "tag": ["a = b", "two"] })
+    );
+    assert!(ok(p, &["show", "d-0001"]).contains("extra tag = [\"a = b\", \"two\"] · ticket = \"SHOP-12\"\n"));
+    let file = std::fs::read_to_string(p.join(".lorebook/decisions/d-0001.md")).unwrap();
+    assert!(
+        file.contains("\ntag = [\"a = b\", \"two\"]\nticket = \"SHOP-12\"\n"),
+        "{file}"
+    );
+
+    // Another edit keeps them; an edit of one keeps the others.
+    let edited = json(
+        p,
+        &["edit", "d-0001", "--base", &version, "--title", "Use one SQLite file"],
+    );
+    let base = edited["version"].as_str().unwrap();
+    let change = ["--extra", "tag=", "--extra", "owner=ann"];
+    ok(p, &[&["edit", "d-0001", "--base", base][..], &change].concat());
+    assert_eq!(extra(), serde_json::json!({ "ticket": "SHOP-12", "owner": "ann" }));
+    let stale = lb(p, &[&["edit", "d-0001", "--base", base][..], &change].concat());
+    assert_eq!(stale.status.code(), Some(5));
+
+    // Nothing is saved with a field the file could not hold.
+    for (field, code) in [
+        ("title=x", 6),
+        ("a b=x", 6),
+        ("=x", 6),
+        ("ticket", 2),
+        ("cue_role=fix", 2),
+    ] {
+        let out = lb(p, &["add", "--title", "T", "--text", "Text.", "--extra", field]);
+        assert_eq!(out.status.code(), Some(code), "{field}");
+    }
+    assert!(!p.join(".lorebook/decisions/d-0002.md").exists());
+    ok(p, &["check"]);
+}
+
+#[test]
+fn a_lesson_keeps_its_extra_fields_when_its_cue_changes() {
+    let d = project();
+    let p = d.path();
+    let config = p.join("lorebook.toml");
+    let kind = "\n[kinds.lesson]\nfolder = \"lessons\"\nkey = \"lesson-{number}\"\n";
+    std::fs::write(&config, std::fs::read_to_string(&config).unwrap() + kind).unwrap();
+    let mut add = vec![
+        "add",
+        "--kind",
+        "lesson",
+        "--cue-role",
+        "fix",
+        "--cue-failure",
+        "test.failed",
+    ];
+    add.extend([
+        "--lesson",
+        "Run it alone.",
+        "--evidence",
+        "build 12",
+        "--extra",
+        "ticket=SHOP-12",
+    ]);
+    let version = json(p, &add)["version"].as_str().unwrap().to_string();
+    ok(
+        p,
+        &[
+            "edit",
+            "lesson-1",
+            "--base",
+            &version,
+            "--cue-role",
+            "build",
+            "--cue-failure",
+            "",
+        ],
+    );
+    let extra = &json(p, &["show", "lesson-1"])["record"]["extra"];
+    assert_eq!(extra, &serde_json::json!({ "cue_role": "build", "ticket": "SHOP-12" }));
+}

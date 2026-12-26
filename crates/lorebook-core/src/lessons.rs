@@ -12,7 +12,6 @@ use serde::Serialize;
 use toml::Value;
 
 use crate::config::Config;
-use crate::document_import::is_provenance;
 use crate::model::{Record, State};
 use crate::store::{Edit, New, Store};
 use crate::{Error, Result};
@@ -329,9 +328,9 @@ impl Store {
     pub fn lesson_edit(&self, key: &str, l: &NewLesson) -> Result<Edit> {
         let l = self.checked(l)?;
         let mut extra = l.cue.to_extra();
-        // A new text does not change where an imported lesson came from.
+        // A new text changes the cue and no other field, such as where an imported lesson came from.
         let cur = self.record(key)?;
-        extra.extend(cur.extra.into_iter().filter(|(k, _)| is_provenance(k)));
+        extra.extend(cur.extra.into_iter().filter(|(k, _)| !k.starts_with("cue_")));
         Ok(Edit {
             extra: Some(extra),
             title: Some(l.cue.line()),

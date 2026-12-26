@@ -3,10 +3,10 @@
 //! the byte every time. Reading also takes cm's export (decision 20): a Unix-time `at`,
 //! a version that is not a hash, lesson cue fields (kept in `extra`).
 
-use crate::Result;
 use crate::date::{at_of_unix, is_at};
 use crate::error::file_err;
 use crate::model::{Area, Record, State};
+use crate::{Error, Result};
 
 const OPEN: &str = "```toml\n";
 
@@ -26,6 +26,43 @@ fn q(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// The head fields every record has; the fields of a kind have other names.
+const FIELDS: [&str; 18] = [
+    "key",
+    "kind",
+    "number",
+    "area",
+    "state",
+    "version",
+    "seq",
+    "base",
+    "author",
+    "human",
+    "adr",
+    "title",
+    "short",
+    "replaces",
+    "replaced_by",
+    "why",
+    "refs",
+    "at",
+];
+
+/// Refuses fields of a kind that the head of a file cannot hold next to its own.
+pub(crate) fn check_extra(extra: &toml::Table) -> Result<()> {
+    for k in extra.keys() {
+        if FIELDS.contains(&k.as_str()) {
+            return Err(Error::Rule(format!("{k} is a field of every record, not an extra one")));
+        }
+        if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            return Err(Error::Rule(format!(
+                "«{k}» cannot name an extra field: a name is ASCII letters, digits, - and _"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn list(items: &[String]) -> String {

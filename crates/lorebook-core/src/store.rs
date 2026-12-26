@@ -1,7 +1,7 @@
 //! The store (decision 14): one SQLite file, the truth of the memory. Each record has its
 //! versions; the current one is cut into chunks. Links are kept for the current version.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -11,6 +11,7 @@ use crate::chunk::{Chunk, ChunkKind, cut};
 use crate::config::{Config, slug};
 use crate::conflict::{CONFLICT, is_link, refuse_link};
 use crate::document_import::is_provenance;
+use crate::head::check_extra;
 use crate::model::{Area, Record, State, check_links};
 use crate::stems::Stems;
 use crate::validate::validate;
@@ -30,11 +31,13 @@ pub struct Store {
     pub(crate) ix: Ix,
 }
 
-/// How versions are indexed: the chunk size and the language of non-ASCII words.
+/// What a store keeps of the configuration: the chunk size and the language of non-ASCII
+/// words, with which versions are indexed, and the kinds with `skip_similar_why`.
 #[derive(Debug, Clone)]
 pub(crate) struct Ix {
     pub(crate) limit: usize,
     pub(crate) lang: Option<String>,
+    pub(crate) similar_why: BTreeSet<String>,
 }
 
 /// Which records to list.
@@ -192,6 +195,7 @@ impl Store {
             ix: Ix {
                 limit: cfg.tokens.chunk,
                 lang: cfg.search.language.clone(),
+                similar_why: cfg.similar_why_kinds(),
             },
         })
     }
@@ -218,6 +222,7 @@ impl Store {
             ix: Ix {
                 limit: cfg.tokens.chunk,
                 lang: cfg.search.language.clone(),
+                similar_why: cfg.similar_why_kinds(),
             },
         };
         let indexed: Option<String> = s
@@ -573,6 +578,7 @@ impl Store {
             return Err(Error::Rule("a record needs a title".into()));
         }
         check_links(&n.refs, &[])?;
+        check_extra(&n.extra)?;
         let mut r = Record {
             key: key.clone(),
             kind: n.kind,
@@ -679,6 +685,7 @@ impl Store {
             r.adr = adr;
         }
         if let Some(x) = e.extra {
+            check_extra(&x)?;
             r.extra = x;
         }
         r.version = r.content_version();

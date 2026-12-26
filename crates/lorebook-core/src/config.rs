@@ -1,6 +1,6 @@
 //! lorebook.toml: where the export lives and which kinds of records there are (decision 26).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -115,6 +115,10 @@ pub struct KindDef {
     /// only (cm's board history). Sync keeps them.
     #[serde(default = "yes")]
     pub export: bool,
+    /// Whether a record of this kind and one that `why` links with it, in either direction,
+    /// may be alike without a warning: a log and the decisions made from it.
+    #[serde(default)]
+    pub skip_similar_why: bool,
 }
 
 fn yes() -> bool {
@@ -145,6 +149,7 @@ fn kind(folder: &str, key: &str, file: Option<&str>, short: Option<usize>, body:
         short_limit: short,
         body_limit: body,
         export: true,
+        skip_similar_why: false,
     }
 }
 
@@ -204,6 +209,9 @@ pub fn kind_text(name: &str, def: &KindDef) -> String {
     let mut s = format!("\n[kinds.{name}]\nfolder = \"{}\"\nkey = \"{}\"\n", def.folder, def.key);
     if !def.export {
         s += "export = false\n";
+    }
+    if def.skip_similar_why {
+        s += "skip_similar_why = true\n";
     }
     if let Some(f) = &def.file {
         s += &format!("file = \"{f}\"\n");
@@ -278,7 +286,7 @@ impl Config {
                 .ok_or_else(|| Error::Config(format!("search.language: lb has no stemmer for «{l}»")))?;
             cfg.search.language = Some(name.to_string());
         }
-        let mut names = std::collections::BTreeSet::new();
+        let mut names = BTreeSet::new();
         for i in &cfg.include {
             if i.name.is_empty()
                 || !i
@@ -309,6 +317,12 @@ impl Config {
             }
         }
         Ok(cfg)
+    }
+
+    /// The kinds with `skip_similar_why`.
+    pub(crate) fn similar_why_kinds(&self) -> BTreeSet<String> {
+        let of = self.kinds.iter().filter(|(_, d)| d.skip_similar_why);
+        of.map(|(name, _)| name.clone()).collect()
     }
 
     pub fn kind(&self, name: &str) -> Result<&KindDef> {
@@ -480,6 +494,11 @@ mod tests {
         assert_eq!(cfg.kind("lesson").unwrap(), lesson);
         assert_eq!(cfg.kind("runbook").unwrap().folder, "runbooks");
         assert!(with_kind(&new, "lesson", lesson).is_err(), "it is there");
+        let log = KindDef {
+            skip_similar_why: true,
+            ..kind("log", "log-{slug}", None, None, None)
+        };
+        assert_eq!(with_kind(text, "log", &log).unwrap().1.kind("log").unwrap(), &log);
         for taken in [
             "[kinds.course]\nfolder = \"lessons\"\nkey = \"course-{slug}\"\n",
             "kinds = { a = { folder = \"as\", key = \"a-{slug}\" } }\n",

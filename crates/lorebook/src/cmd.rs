@@ -1,5 +1,6 @@
 //! The commands of lb.
 
+use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::Path;
 
@@ -469,6 +470,24 @@ fn with_fields(mut l: NewLesson, a: LessonArgs) -> NewLesson {
     l
 }
 
+/// Puts the given fields in: one text, a list when a name comes again, none when it is empty.
+fn set_extra(all: &mut toml::Table, given: Vec<(String, String)>) {
+    let mut fields: BTreeMap<String, Vec<toml::Value>> = BTreeMap::new();
+    for (name, text) in given {
+        let texts = fields.entry(name).or_default();
+        if !text.is_empty() {
+            texts.push(text.into());
+        }
+    }
+    for (name, mut texts) in fields {
+        match texts.len() {
+            0 => all.remove(&name),
+            1 => all.insert(name, texts.remove(0)),
+            _ => all.insert(name, texts.into()),
+        };
+    }
+}
+
 fn add(o: &Out, dir: Option<&Path>, a: AddArgs) -> Result<()> {
     let mut c = open(dir)?;
     writable(&c)?;
@@ -512,6 +531,7 @@ fn add(o: &Out, dir: Option<&Path>, a: AddArgs) -> Result<()> {
         }
     };
     (new.replaces, new.why, new.refs, new.adr) = (a.replaces, a.why, a.refs, a.adr);
+    set_extra(&mut new.extra, a.extra);
     let done = save_new(dir, &mut c, new, cues.as_ref())?;
     for n in done.notes.iter().filter(|_| !o.json) {
         eprintln!("lb: note: {n}");
@@ -564,6 +584,15 @@ fn edit(o: &Out, dir: Option<&Path>, e: EditArgs) -> Result<()> {
     edit.why = list(e.why, e.no_why);
     edit.refs = list(e.refs, e.no_refs);
     edit.adr = (e.adr || e.no_adr).then_some(e.adr);
+    if !e.extra.is_empty() {
+        // The library takes all the fields. `base` is checked with the write, so these are current.
+        let mut all = match edit.extra.take() {
+            Some(x) => x,
+            None => c.store.record(&e.key)?.extra,
+        };
+        set_extra(&mut all, e.extra);
+        edit.extra = Some(all);
+    }
     let done = save_edit(&mut c, &e.key, &e.base, edit, cues.as_ref())?;
     o.done(&done.json, &done.text);
     finish(c, done.warnings)

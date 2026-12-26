@@ -431,6 +431,10 @@ pub struct AddArgs {
     pub refs: Vec<String>,
     #[arg(long)]
     pub adr: bool,
+    /// NAME=TEXT: one more head field of the record, such as `ticket=SHOP-12`; repeat for
+    /// several. The same name again makes a list.
+    #[arg(long, value_name = "NAME=TEXT", value_parser = extra_field)]
+    pub extra: Vec<(String, String)>,
     #[command(flatten)]
     pub lesson: LessonArgs,
     #[command(flatten)]
@@ -467,6 +471,10 @@ pub struct EditArgs {
     pub adr: bool,
     #[arg(long)]
     pub no_adr: bool,
+    /// NAME=TEXT: an extra head field that changes; the others stay. The same name again
+    /// makes a list, and `NAME=` removes the field.
+    #[arg(long, value_name = "NAME=TEXT", value_parser = extra_field)]
+    pub extra: Vec<(String, String)>,
     /// The fields of a lesson that change; the others stay. An empty value clears a cue field.
     #[command(flatten)]
     pub lesson: LessonArgs,
@@ -474,6 +482,18 @@ pub struct EditArgs {
     pub cues: CuesArg,
     #[command(flatten)]
     pub who: Who,
+}
+
+/// An `--extra`. The fields lb writes by itself have their own options, or none.
+fn extra_field(s: &str) -> Result<(String, String), String> {
+    let (name, text) = s.split_once('=').ok_or("write it as NAME=TEXT")?;
+    if name.starts_with("cue_") {
+        return Err("the cue of a lesson has its own options, such as --cue-role".into());
+    }
+    if name.starts_with("import_") {
+        return Err("lb import writes the import_ fields".into());
+    }
+    Ok((name.into(), text.into()))
 }
 
 fn main() {

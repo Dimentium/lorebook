@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- `lb add` and `lb edit` take `--extra NAME=TEXT`: head fields of your own, a list when a name comes again. An edit keeps
+  the others and `--extra NAME=` removes one. `lb show` prints them.
+- A kind in `lorebook.toml` may have `skip_similar_why = true`: a record of it and one that `why` links with it directly, in
+  either direction, are not reported as similar. An older lb refuses a `lorebook.toml` with this setting.
+- An edit of a lesson by its fields keeps the extra fields that are not of the cue.
+- lorebook-core: `KindDef::skip_similar_why`. `Store::add` and `Store::edit` refuse an extra field with the name of a head
+  field or with a name that is not ASCII letters, digits, `-` and `_`: the export could not be read back.
+
 ## 0.2.0+dk.1
 
 - This fork of lorebook 0.2.0 gives each nested `lorebook.toml` its own SQLite store. A worktree can now hold

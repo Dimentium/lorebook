@@ -147,6 +147,15 @@ pub fn record_show(r: &Record, chunks: &[Chunk], back: &[Backlink], conflicts: &
         or_dash(&r.why),
         or_dash(&r.refs)
     );
+    // A lesson tells its cue in its text, and the origin of an import has its own line.
+    let extra = r
+        .extra
+        .iter()
+        .filter(|(k, _)| !k.starts_with("cue_") && !k.starts_with("import_"));
+    let extra: Vec<String> = extra.map(|(k, v)| format!("{k} = {v}")).collect();
+    if !extra.is_empty() {
+        s += &format!("extra {}\n", extra.join(" · "));
+    }
     if let Some(p) = Provenance::of_record(r) {
         s += &format!("imported from {}#{}\n", p.path, p.fragment);
     }

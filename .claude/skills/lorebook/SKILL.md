@@ -42,6 +42,7 @@ The memory of this project lives in a SQLite store and is exported to .lorebook/
 - Link a decision to its code with `--ref`, an area with `lb area set <area> --path`: a file, a folder or a mask (`'src/train/**'`), relative to the folder of lorebook.toml. Each gives the whole list; `--no-refs` and `--no-paths` clear it. Committed renames are followed, so do not rewrite a ref only because its file moved; fix the ones `lb check` calls missing or unresolved.
 - Other kinds: logic (how something works), map (where things are), plan, doc. `lb add --kind <kind>`.
 - Text from the person word for word: `--human`.
+- Fields the project gives its records: `--extra NAME=TEXT` on `lb add` and `lb edit` (the same name again makes a list). An edit keeps the others; `--extra NAME=` removes one.
 - A lesson (the project needs the kind `lesson`): `lb add --kind lesson --cue-role <role> --cue-failure <failure> [--cue-area <area>] [--cue-stack <stack>] --lesson "<what to do>" --evidence "<where it was learned>"`. At least one cue field. `lb edit <lesson> --base <version> --cue-role <role>` changes one field, the others stay; `--cue-stack ""` clears one.
 
 ## Warnings after a write: exit 8
