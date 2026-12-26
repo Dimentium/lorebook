@@ -115,10 +115,10 @@ pub struct KindDef {
     /// only (cm's board history). Sync keeps them.
     #[serde(default = "yes")]
     pub export: bool,
-    /// Whether a record of this kind and one that `why` links with it, in either direction,
-    /// may be alike without a warning: a log and the decisions made from it.
+    /// Whether records of this kind are never compared with others to find similar ones: a log
+    /// only grows, so there is nothing to replace or retire in it.
     #[serde(default)]
-    pub skip_similar_why: bool,
+    pub skip_similar: bool,
 }
 
 fn yes() -> bool {
@@ -149,7 +149,7 @@ fn kind(folder: &str, key: &str, file: Option<&str>, short: Option<usize>, body:
         short_limit: short,
         body_limit: body,
         export: true,
-        skip_similar_why: false,
+        skip_similar: false,
     }
 }
 
@@ -210,8 +210,8 @@ pub fn kind_text(name: &str, def: &KindDef) -> String {
     if !def.export {
         s += "export = false\n";
     }
-    if def.skip_similar_why {
-        s += "skip_similar_why = true\n";
+    if def.skip_similar {
+        s += "skip_similar = true\n";
     }
     if let Some(f) = &def.file {
         s += &format!("file = \"{f}\"\n");
@@ -319,9 +319,9 @@ impl Config {
         Ok(cfg)
     }
 
-    /// The kinds with `skip_similar_why`.
-    pub(crate) fn similar_why_kinds(&self) -> BTreeSet<String> {
-        let of = self.kinds.iter().filter(|(_, d)| d.skip_similar_why);
+    /// The kinds with `skip_similar`.
+    pub(crate) fn skip_similar_kinds(&self) -> BTreeSet<String> {
+        let of = self.kinds.iter().filter(|(_, d)| d.skip_similar);
         of.map(|(name, _)| name.clone()).collect()
     }
 
@@ -495,7 +495,7 @@ mod tests {
         assert_eq!(cfg.kind("runbook").unwrap().folder, "runbooks");
         assert!(with_kind(&new, "lesson", lesson).is_err(), "it is there");
         let log = KindDef {
-            skip_similar_why: true,
+            skip_similar: true,
             ..kind("log", "log-{slug}", None, None, None)
         };
         assert_eq!(with_kind(text, "log", &log).unwrap().1.kind("log").unwrap(), &log);

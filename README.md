@@ -251,8 +251,8 @@ kind is renamed. An lb older than this one cannot load an export that has confli
   `--replaces`. A contradiction: let the one that holds replace the other, or link the two. Of two lessons only the
   instruction is compared, not the cue. It is an estimate made from words, without a model, and in a large memory many
   of these pairs only speak of one subject: read both records before you act, and leave both when it is neither. A pair linked with `lb conflict add` is not reported
-  again: an open conflict is a warning of its own, and an explained one says nothing. For a log and
-  the decisions made from it see `skip_similar_why` below.
+  again: an open conflict is a warning of its own, and an explained one says nothing. A kind with
+  `skip_similar = true` is not compared at all, see below.
 - **A lesson that never applies.** `--cues FILE` tells `lb` which tasks your host program can have. A lesson is
   `unreachable` when no such task fits its cue; the reason names the field, its value and the values allowed.
 
@@ -276,19 +276,19 @@ A field that is left out may have any value; `[]` says that the host never gives
 is written: exit 2 when it is missing or wrong. Without `--cues` the cue of a lesson is `unchecked`, and a lesson
 written as free text is `legacy_text`; both are notes and not warnings.
 
-A log and a decision made from it often say the same. Give the kind of the log `skip_similar_why = true` in
-`lorebook.toml`, and link the decision to the log with `lb add --why log-…`:
+The records of a log share many words, and a log only grows: there is nothing to replace or retire in it. Give such a
+kind `skip_similar = true` in `lorebook.toml`:
 
 ```toml
 [kinds.log]
 folder = "log"
 key = "log-{slug}"
-skip_similar_why = true
+skip_similar = true
 ```
 
-Then such a pair is not reported, by `lb add`, `lb edit` and `lb check`, whichever of the two has the `--why`. Only this
-direct link counts: two decisions that name one log are still compared with each other, and so is a log that nothing
-links. An lb older than this one refuses a `lorebook.toml` with this setting.
+Then `lb add`, `lb edit` and `lb check` compare its records neither with each other nor with records of other kinds. Two
+similar decisions are still reported. It is off by default. An lb older than this one refuses a `lorebook.toml` with this
+setting.
 
 **exit 8** means: done, and there is something to look at. After `lb add` and `lb edit` the record **is saved**, so
 never repeat the command; look at the record the warning names. `lb check` exits 8 when the memory is ok and has such

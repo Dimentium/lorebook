@@ -32,12 +32,12 @@ pub struct Store {
 }
 
 /// What a store keeps of the configuration: the chunk size and the language of non-ASCII
-/// words, with which versions are indexed, and the kinds with `skip_similar_why`.
+/// words, with which versions are indexed, and the kinds with `skip_similar`.
 #[derive(Debug, Clone)]
 pub(crate) struct Ix {
     pub(crate) limit: usize,
     pub(crate) lang: Option<String>,
-    pub(crate) similar_why: BTreeSet<String>,
+    pub(crate) skip_similar: BTreeSet<String>,
 }
 
 /// Which records to list.
@@ -195,7 +195,7 @@ impl Store {
             ix: Ix {
                 limit: cfg.tokens.chunk,
                 lang: cfg.search.language.clone(),
-                similar_why: cfg.similar_why_kinds(),
+                skip_similar: cfg.skip_similar_kinds(),
             },
         })
     }
@@ -222,7 +222,7 @@ impl Store {
             ix: Ix {
                 limit: cfg.tokens.chunk,
                 lang: cfg.search.language.clone(),
-                similar_why: cfg.similar_why_kinds(),
+                skip_similar: cfg.skip_similar_kinds(),
             },
         };
         let indexed: Option<String> = s

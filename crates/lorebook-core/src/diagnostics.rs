@@ -389,9 +389,10 @@ fn counts(r: &Record) -> bool {
 }
 
 /// Whether a record is compared at all. The spec of an area tells again, in short, what its
-/// decisions say: that is its work, and no repetition to clean.
-fn is_compared(r: &Record) -> bool {
-    counts(r) && r.kind != "spec"
+/// decisions say: that is its work, and no repetition to clean. `skip` has the kinds with
+/// `skip_similar`.
+fn is_compared(r: &Record, skip: &BTreeSet<String>) -> bool {
+    counts(r) && r.kind != "spec" && !skip.contains(&r.kind)
 }
 
 /// The stems of everything a record says: the words its search rows have.
@@ -403,33 +404,18 @@ fn said(reader: &Reader, r: &Record) -> String {
 
 /// The pairs somebody has looked at: one replaces the other, or a conflict links them. An open
 /// conflict is a warning of its own, and both sides of an explained one hold (decision 57).
-/// Also a `why` between a record and one of a kind with `skip_similar_why`.
-fn settled(records: &[Record], similar_why: &BTreeSet<String>) -> BTreeSet<[String; 2]> {
+fn settled(records: &[Record]) -> BTreeSet<[String; 2]> {
     let replaced = records
         .iter()
         .flat_map(|r| r.replaces.iter().map(|o| [r.key.clone(), o.clone()]));
     let mut all: Vec<[String; 2]> = replaced.chain(records.iter().filter_map(sides_of)).collect();
-    if !similar_why.is_empty() {
-        let by_key: BTreeMap<&str, &Record> = records.iter().map(|r| (r.key.as_str(), r)).collect();
-        for r in records {
-            let whys = r.why.iter().filter_map(|w| by_key.get(w.as_str()));
-            let based = whys.filter(|w| is_based(r, w, similar_why));
-            all.extend(based.map(|w| [r.key.clone(), w.key.clone()]));
-        }
-    }
     all.iter_mut().for_each(|p| p.sort());
     all.into_iter().collect()
 }
 
-/// Whether `why` links two records directly and one is of a kind with `skip_similar_why`.
-fn is_based(a: &Record, b: &Record, similar_why: &BTreeSet<String>) -> bool {
-    (similar_why.contains(&a.kind) || similar_why.contains(&b.kind))
-        && (a.why.contains(&b.key) || b.why.contains(&a.key))
-}
-
 /// Every pair of similar records, each once: the most similar first, then by key. `records`
 /// may break any rule of a memory.
-fn pairs(records: &[Record], lang: Option<&str>, similar_why: &BTreeSet<String>) -> Vec<SimilarPair> {
+fn pairs(records: &[Record], lang: Option<&str>, skip: &BTreeSet<String>) -> Vec<SimilarPair> {
     let reader = Reader::new(lang);
     let mut active: Vec<&Record> = records.iter().filter(|r| counts(r)).collect();
     active.sort_by(|a, b| a.key.cmp(&b.key));
@@ -438,9 +424,9 @@ fn pairs(records: &[Record], lang: Option<&str>, similar_why: &BTreeSet<String>)
     for r in &active {
         usual.count(said(&reader, r).split(' ').filter(|s| !s.is_empty()));
     }
-    let compared = active.iter().filter(|r| is_compared(r));
+    let compared = active.iter().filter(|r| is_compared(r, skip));
     let sides: Vec<Side> = compared.map(|r| reader.side(r, &usual)).collect();
-    let settled = settled(records, similar_why);
+    let settled = settled(records);
     let mut out = Vec::new();
     for (i, k) in similar::near_pairs(&sides) {
         let (a, b) = (&sides[i], &sides[k]);
@@ -505,7 +491,7 @@ impl Audit {
     pub(crate) fn of(
         records: &[Record],
         lang: Option<&str>,
-        similar_why: &BTreeSet<String>,
+        skip: &BTreeSet<String>,
         cues: Option<&CueSpace>,
     ) -> Audit {
         let reports: BTreeMap<&str, CueReport> = records
@@ -514,7 +500,7 @@ impl Audit {
             .filter_map(|r| Some((r.key.as_str(), cue_report(r, cues)?)))
             .collect();
         Audit {
-            similar: pairs(records, lang, similar_why),
+            similar: pairs(records, lang, skip),
             cues: reports.into_values().collect(),
         }
     }
@@ -553,7 +539,7 @@ pub fn check_diagnosed(
         audit: Audit::of(
             &l.records,
             cfg.search.language.as_deref(),
-            &cfg.similar_why_kinds(),
+            &cfg.skip_similar_kinds(),
             cues,
         ),
     })
@@ -606,7 +592,12 @@ impl Store {
     pub fn audit(&self, cues: Option<&CueSpace>) -> Result<Audit> {
         cues.map_or(Ok(()), CueSpace::validate)?;
         let records = self.records(&Filter::default())?;
-        Ok(Audit::of(&records, self.ix.lang.as_deref(), &self.ix.similar_why, cues))
+        Ok(Audit::of(
+            &records,
+            self.ix.lang.as_deref(),
+            &self.ix.skip_similar,
+            cues,
+        ))
     }
 
     fn diagnosed(
@@ -666,7 +657,7 @@ impl Store {
         }
         let cue = cue_report(r, cues);
         let alone = "SELECT NOT EXISTS (SELECT 1 FROM records WHERE state = 'active' AND key != ?1)";
-        if !is_compared(r) || self.conn.query_row(alone, [&r.key], |x| x.get(0))? {
+        if !is_compared(r, &self.ix.skip_similar) || self.conn.query_row(alone, [&r.key], |x| x.get(0))? {
             return Ok(Diagnostics {
                 similar: Vec::new(),
                 cue,
@@ -689,10 +680,7 @@ impl Store {
             if key == r.key || r.replaces.contains(&key) {
                 continue;
             }
-            if !is_compared(&other) || other.replaces.contains(&r.key) || linked.contains(&key) {
-                continue;
-            }
-            if is_based(r, &other, &self.ix.similar_why) {
+            if !is_compared(&other, &self.ix.skip_similar) || other.replaces.contains(&r.key) || linked.contains(&key) {
                 continue;
             }
             if let Some(l) = alike(&side, &reader.side(&other, &usual)) {

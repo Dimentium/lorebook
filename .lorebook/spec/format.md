@@ -3,9 +3,9 @@ key = "spec-format"
 kind = "spec"
 area = "format"
 state = "active"
-version = "v-a414bd5bb6919b0e"
-seq = 15
-base = "v-00f5f33b6f4748bb"
+version = "v-6748474f1243fefe"
+seq = 16
+base = "v-a414bd5bb6919b0e"
 author = "agent"
 human = false
 adr = false
@@ -25,7 +25,7 @@ at = 2026-12-26
 - A memory that cm owns is read as it is: writes refused, no seal check. For cm's old export in docs/memory: lb init --cm reads it in place, lb import --cm imports it. (decisions 22, 43)
 - The version is a hash of the content and seals it: check finds edits made without lb. (decision 34)
 - A kind with export = false stays in the store only and survives sync. (decision 49)
-- A kind with skip_similar_why = true: a pair that why links directly is not reported as similar. (decision 97)
+- Records of a kind with skip_similar = true are not compared for similarity with any record, as those of spec are not. (decision 99)
 - Lessons: the cue in cue_* head fields, body Cue/Lesson/Evidence; written active; picked by cm's rule. (decision 51)
 - Conflicts: one record of the service kind conflict per pair; open while both sides are active and there is no explanation, never a stored state; not exported when a side is not. (new-conflict-link)
 - One conflict written differently on two branches stays ambiguous until somebody decides; renumber keeps its id and moves its sides. (new-conflict-merge)
