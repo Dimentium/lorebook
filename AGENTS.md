@@ -1,5 +1,7 @@
 lorebook keeps the memory of a project for coding agents; its command is `lb` (`lb show d-0001`).
 
+This is a fork (Dimentium/lorebook). spruce and cm are tools of the original project and are not used here: use plain git, and write the memory with `lb`. Where the text below names spruce or cm, this line wins.
+
 ## Memory of this repository
 
 - The Spec of lorebook lives in lorebook itself (decision 19). Build lb first, `cargo build`, and use `./target/debug/lb` wherever the block below says `lb`.
