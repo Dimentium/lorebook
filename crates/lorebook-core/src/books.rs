@@ -61,13 +61,9 @@ pub fn move_records(from: &Side, to: &Side, keys: &[String], dry: bool) -> Resul
         return Err(Error::Rule("the records are in that memory already".into()));
     }
     // In one order, so that two moves in opposite directions do not wait for each other.
-    let (tx_from, tx_to) = if from.root < to.root {
-        let first = from.store.write()?;
-        (first, to.store.write()?)
-    } else {
-        let first = to.store.write()?;
-        (from.store.write()?, first)
-    };
+    let (first, second) = if from.root < to.root { (from, to) } else { (to, from) };
+    let _held = (first.store.lock()?, second.store.lock()?);
+    let (tx_from, tx_to) = (from.store.write()?, to.store.write()?);
     from.store.sync_with(from.cfg, from.root, Some(&tx_from))?;
     to.store.sync_with(to.cfg, to.root, Some(&tx_to))?;
 

@@ -3,14 +3,14 @@ key = "spec-index"
 kind = "spec"
 area = "index"
 state = "active"
-version = "v-d99a18f84f5137bd"
-seq = 37
-base = "v-dfecfd24ba60db7d"
-author = "worker:work"
+version = "v-ee2182ad76d59505"
+seq = 38
+base = "v-d99a18f84f5137bd"
+author = "agent"
 human = false
 adr = false
 title = "index spec"
-at = 2026-12-25T03:47:43Z
+at = 2026-12-27
 ```
 
 # Index and search
@@ -34,6 +34,7 @@ at = 2026-12-25T03:47:43Z
 - Cyrillic words take Russian stems, [search] language is for other scripts; queries may carry other texts; search_records gives one hit per record. (decision 48)
 - Hosts write drafts on carriers and land them: numbers, key fixes, export files to write; drafts survive sync. (decision 50)
 - Every write takes the store's write lock before it reads: parallel writers get each number once, and one edit on a base goes through. (decision 53)
+- A change holds the memory, `store.lock` next to the store, until its export files are written; a sync of changed files waits for it. So no process loads the files of a change that is half done. (decision 102)
 - Context shows a record only with its open conflicts, in the same budget; the other side's short part comes last, if it fits. Search does not return conflicts. (new-conflict-context, new-conflict-link)
 - Links of records and areas to files are indexed both ways in the store: a cache of the records and git, two git calls for a warm question. (decision "The link index is a cache of the records and git")
 - A folder has every link with a file in it, also through a mask that starts above it; what a commit did is kept with its parents and read again when they differ. (decision "The link index is a cache of the records and git")
@@ -44,4 +45,3 @@ at = 2026-12-25T03:47:43Z
 - `Store::deliver` gives a session only what it has not read, by the choice of the context; `sessions.db` keeps what was given, outside the store and the export. A text is claimed, then confirmed; an unconfirmed one comes again. (new-session-delivery)
 - Tokens are counted with a table of o200k_base made by the build script: nothing to load, the counts of tiktoken-rs. (new-token-table)
 - While a store observes use, a closer area goes first and use orders inside one area; the kept place goes to the new record with the fewest deliveries that can really be taken. Ask::kinds holds for decisions that only the query finds. (new-usage-after-closeness)
-
