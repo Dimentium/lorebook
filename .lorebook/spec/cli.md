@@ -3,9 +3,9 @@ key = "spec-cli"
 kind = "spec"
 area = "cli"
 state = "active"
-version = "v-f520a2480b76720e"
-seq = 23
-base = "v-aa59818d913835aa"
+version = "v-2d423ede61c18d4a"
+seq = 25
+base = "v-2562381fff42345c"
 author = "agent"
 human = false
 adr = false
@@ -38,3 +38,6 @@ at = 2026-12-27
 - lb reads the git dir, the branch and the branches of a plain checkout from its files and asks git in every other case; on macOS it starts the git behind /usr/bin/git directly. (new-git-files)
 - `lb book` lists the included memories; `lb book new NAME --about …` makes one in books/NAME with an id, and never a second one of a name that lorebook.toml has. (decision 100)
 - `lb move KEY… --to BOOK` moves records with all their links or not at all; a text that names a record in the other place is a note, not an error. (decision 101)
+- `lb check --books` checks this memory and the books of its lorebook.toml: 4 for a problem or a missing book, else 8, else 0; every result names its book. (decision 103)
+- `lb renumber --books` renumbers this memory and its books in the same git checkout, after all of them were read; it skips a book of another repository and a missing one. (decision 104)
+- `lb merge-config` writes lorebook.toml with the includes that both sides of a merge added, from git's index; it refuses anything else with 6, also a file whose bytes are neither our version nor what the merge wrote (AUTO_MERGE), and stages nothing. (decision 105)

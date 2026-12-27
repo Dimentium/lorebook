@@ -91,6 +91,10 @@ impl Git {
     }
 
     pub fn run(&self, args: &[&str]) -> Result<String> {
+        Ok(String::from_utf8_lossy(&self.bytes(args)?).into_owned())
+    }
+
+    fn bytes(&self, args: &[&str]) -> Result<Vec<u8>> {
         let out = self.command().args(args).output()?;
         if !out.status.success() {
             return Err(Error::Rule(format!(
@@ -99,7 +103,44 @@ impl Git {
                 String::from_utf8_lossy(&out.stderr).trim()
             )));
         }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        Ok(out.stdout)
+    }
+
+    /// The three versions of a file that a merge left unmerged in the index: the common one,
+    /// ours and theirs. Refused when the file has no conflict, when a side does not have it,
+    /// and when it is not a plain text file in all three.
+    pub fn unmerged(&self, path: &str) -> Result<[String; 3]> {
+        let refused = |why: &str| Err(Error::Rule(format!("{path} {why}")));
+        let out = self.run(&["--literal-pathspecs", "ls-files", "-u", "-z", "--", path])?;
+        let entries: Vec<Vec<&str>> = out
+            .split('\0')
+            .filter_map(|e| Some(e.split_once('\t')?.0.split(' ').collect()))
+            .collect();
+        if entries.is_empty() {
+            return refused("has no merge conflict in git");
+        }
+        // Each is mode, blob and stage.
+        let [[mode, base, "1"], [ours_mode, ours, "2"], [theirs_mode, theirs, "3"]] =
+            [0, 1, 2].map(|n| entries.get(n).map_or([""; 3], |e| [e[0], e[1], e[2]]))
+        else {
+            return refused("is not in the common version and on both sides");
+        };
+        if !mode.starts_with("100") || [ours_mode, theirs_mode] != [mode; 2] {
+            return refused("is not a plain file, or its mode was changed");
+        }
+        let text = |id: &str| {
+            String::from_utf8(self.bytes(&["cat-file", "blob", id])?)
+                .map_err(|_| Error::Rule(format!("{path} is not UTF-8 text")))
+        };
+        Ok([text(base)?, text(ours)?, text(theirs)?])
+    }
+
+    /// The bytes that the merge under way left in a file, with its conflict markers. git keeps
+    /// them in the tree AUTO_MERGE: since 2.34 by default, before that and with another merge
+    /// strategy not. `None` when it did not.
+    pub fn auto_merged(&self, path: &str) -> Option<Vec<u8>> {
+        // With `./` the path begins at `self.dir`, not at the top of the checkout.
+        self.bytes(&["cat-file", "blob", &format!("AUTO_MERGE:./{path}")]).ok()
     }
 
     /// Whether a revision exists.

@@ -4,13 +4,12 @@
 //! tracks is the project's: lb says that it is old, and a person or an agent commits the update.
 //! What a link leads to outside the project is not lb's to touch, as in `lb agent install`.
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::SKILL;
 use super::install::{OLD_BLOCKS, OLD_SKILLS, SKILL_FILE, block_in, sha, with_block};
-use crate::ctx::locate;
+use crate::ctx::{locate, replace};
 
 /// The text of `name` with this lb's part in it, when an earlier lb wrote the part.
 fn newer(name: &str, text: &str) -> Option<String> {
@@ -36,16 +35,6 @@ fn tracked(file: &Path) -> bool {
         Ok(o) => !String::from_utf8_lossy(&o.stderr).contains("not a git repository"),
         Err(e) => e.kind() != std::io::ErrorKind::NotFound,
     }
-}
-
-fn replace(file: &Path, text: &str) -> std::io::Result<()> {
-    let dir = file.parent().ok_or(std::io::ErrorKind::NotFound)?;
-    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    temp.write_all(text.as_bytes())?;
-    let mode = std::fs::metadata(file)?.permissions();
-    temp.as_file().set_permissions(mode)?;
-    temp.persist(file)?;
-    Ok(())
 }
 
 /// Brings lb's texts in the project around `dir` up to date and returns the files that stay

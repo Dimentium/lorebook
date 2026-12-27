@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0+dk.5
+
+- `lb check --books` checks this memory and every book that its `lorebook.toml` includes, and names the book of each result.
+  Exit 4: a book has a problem, cannot be read or is not on this machine. Else 8 with something to look at, else 0.
+- `lb renumber --books [--dry-run]` renumbers this memory and the books of the same git checkout. All are read before the
+  first one changes. Books of other repositories are never written.
+- `lb merge-config` settles a git conflict in `lorebook.toml` when each side only added includes at its end. It reads the
+  three versions from git's index, writes the file and stages nothing. Anything else is refused, also a file that somebody
+  edited after the merge. To see that, it needs git 2.34 or newer with the default merge strategy (`AUTO_MERGE`).
+- lorebook-core: `plan_renumber` with `Renumbering`, `merge_includes`, `Git::unmerged` and `Git::auto_merged`.
+
 ## 0.2.0+dk.4
 
 - **Several lb at one moment lose no record.** While one command saved a record, another one could load the memory from its

@@ -82,7 +82,7 @@ pub use branch::{Entry, Pending, Status, has_markers, others_pending, status};
 pub use chunk::{Chunk, ChunkKind, cut};
 pub use config::{
     CM_INIT_TEXT, Config, INIT_TEXT, Include, KindDef, Template, Var, book_text, cm_kinds, default_kinds, kind_text,
-    slug, with_include, with_kind,
+    merge_includes, slug, with_include, with_kind,
 };
 pub use conflict::{
     CONFLICT, Closure, Conflict, ConflictChange, ConflictSide, ConflictState, ConflictView, NewConflict, Resolution,
@@ -120,7 +120,7 @@ pub use pending::{DraftRef, Landing, Proposal, Subject};
 pub use refs::{
     Applied, AppliedTo, By, Confidence, Evidence, Limitation, Link, Links, Source, Suggestion, Suggestions, Via,
 };
-pub use renumber::{Move, number_of_path, renumber, rewrite_keys, rewrite_prose};
+pub use renumber::{Move, Renumbering, number_of_path, plan_renumber, renumber, rewrite_keys, rewrite_prose};
 pub use search::{Hit, Query, RecordHit, search_many};
 pub use stems::{language, stem, stems, stems_in, words};
 pub use store::{Backlink, Change, Edit, FileState, Filter, New, Store};

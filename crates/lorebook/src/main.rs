@@ -3,6 +3,7 @@
 mod agent;
 mod book_cmd;
 mod cmd;
+mod collection;
 mod ctx;
 mod diagnostics;
 mod fail;
@@ -194,6 +195,10 @@ pub enum Cmd {
     /// problems; an open conflict is a warning and does not change the exit code. Pairs of
     /// similar records and lessons that never apply: exit 8 when there is no problem.
     Check {
+        /// This memory and every book that lorebook.toml includes. A book that is not on this
+        /// machine is a problem here: exit 4.
+        #[arg(long)]
+        books: bool,
         #[command(flatten)]
         cues: CuesArg,
     },
@@ -203,9 +208,16 @@ pub enum Cmd {
     Status,
     /// Move this branch's new records off numbers main has taken, and fix references to them.
     Renumber {
+        /// This memory and the books of this git checkout; all are looked at before one
+        /// changes. A book of another repository is skipped.
+        #[arg(long)]
+        books: bool,
         #[arg(long)]
         dry_run: bool,
     },
+    /// Settle a git conflict in lorebook.toml when each side only added includes at its end, as
+    /// lb book new does. Writes the file and leaves git add to you; anything else is refused.
+    MergeConfig,
     /// The commits that changed a record.
     History {
         key: String,

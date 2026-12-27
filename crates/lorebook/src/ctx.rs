@@ -1,6 +1,7 @@
 //! Where the memory is: lorebook.toml found by walking up (decision 26), the export root,
 //! and the store file.
 
+use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
@@ -135,6 +136,17 @@ pub fn locate(dir: Option<&Path>) -> Result<Place> {
     Ok(Place { repo, text, cfg, root })
 }
 
+/// Puts another text in the place of a file, whole or not at all.
+pub fn replace(file: &Path, text: &str) -> std::io::Result<()> {
+    let dir = file.parent().ok_or(std::io::ErrorKind::NotFound)?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    temp.write_all(text.as_bytes())?;
+    let mode = std::fs::metadata(file)?.permissions();
+    temp.as_file().set_permissions(mode)?;
+    temp.persist(file)?;
+    Ok(())
+}
+
 /// Opens the memory around a folder and brings its store up to the export.
 pub fn open(dir: Option<&Path>) -> Result<Ctx> {
     let Place { repo, cfg, root, .. } = locate(dir)?;
@@ -168,7 +180,7 @@ fn repo_relative(repo: &Path, cwd: &Path, p: &Path) -> Option<String> {
 }
 
 /// A path without its links, also when its last parts are not there yet.
-fn resolved(p: &Path) -> PathBuf {
+pub fn resolved(p: &Path) -> PathBuf {
     for a in p.ancestors() {
         if let Ok(real) = a.canonicalize() {
             return match p.strip_prefix(a) {

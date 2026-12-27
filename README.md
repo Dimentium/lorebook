@@ -350,6 +350,9 @@ lb book new infra --about "Machines, secrets, tunnels, CI"   # books/infra, incl
 lb book                                                      # what belongs in each book, its id, is it here
 lb -C books/infra add --title "…" --text "…"                 # each book is written in its own folder
 lb move unsorted:d-0003 --to infra                           # from one book to another
+lb check --books                                             # this memory and all its books
+lb renumber --books --dry-run                                # numbers that main took, in every book
+lb merge-config                                              # both sides of a merge added books
 ```
 
 - **The id** is in the `lorebook.toml` of the book and goes with every copy of its folder. Two books with one name and two
@@ -359,6 +362,22 @@ lb move unsorted:d-0003 --to infra                           # from one book to 
   keep their key, and references between the moved records follow. Linked records (`replaces`, `why`, a conflict) move only
   together: lb names the ones to add. Refs to files do not move, since they are relative to the folder of the memory.
   When a text still names a record in the other book, a note says which one: correct it with `lb edit`.
+- **The check of a collection**, `lb check --books`, looks at this memory and at the books that `lorebook.toml` includes,
+  not at the books of those books. It exits 4 when one has a problem, cannot be read or is not on this machine, else 8 when
+  there is something to look at, else 0. `--json` has one entry for each memory in `books`, with its `book` (null for this
+  one), its `path` and what `lb check --json` says there; `missing` names the books that are not here.
+- **Numbers.** `lb renumber --books` does what `lb renumber` does in this memory and in each book of the same git checkout.
+  It reads all of them before it changes the first one, so one book that cannot be read stops it with nothing written. A
+  book in another repository, also in one inside this checkout, is skipped with a note and never written; so is a missing
+  one. `--json` has `moves` for each entry of `books`, and `skipped` with a `reason`: `missing` or `another_repository`.
+- **Two sides that each made a book** conflict in `lorebook.toml`. During the merge `lb merge-config` writes the file with
+  the includes of both, theirs first, when that is all that each side did. It refuses (exit 6) and leaves the file as it is
+  when a side changed anything else, when two books have one name or one path, or when the file was edited after the merge,
+  also when its conflict markers are still there. To see that, it compares the file byte by byte with what the merge wrote.
+  This needs git 2.34 or newer with its default merge strategy (`ort`), which keeps that text as `AUTO_MERGE`. Without it
+  only a file that is exactly your version is accepted: when nothing in it is to be kept,
+  `git checkout --ours lorebook.toml` makes it so. Where git changes line ends on checkout, both are refused. A second run changes nothing.
+  Then `git add lorebook.toml`: lb stages and commits nothing.
 
 ## More
 

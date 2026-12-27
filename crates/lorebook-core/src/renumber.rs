@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::branch::has_markers;
 use crate::config::{Config, Template};
-use crate::export::{read_files, record_path};
+use crate::export::{load_files, read_files, record_path};
 use crate::git::{Git, blob_id};
 use crate::head::{read_record, write_record};
 use crate::model::Record;
@@ -185,11 +185,63 @@ fn ours_before_markers(git: &Git, rel: &str) -> Result<(String, String)> {
 /// is written. Conflicts that are never exported are only in the store: a caller that has
 /// some moves them with [`crate::Store::follow_moves`] before the next sync.
 pub fn renumber(git: &Git, cfg: &Config, folder: &str, root: &Path, dry: bool) -> Result<Vec<Move>> {
+    // Without a main there is nothing to do, whatever the export is like.
     let Some(main) = git.main_ref(cfg.git.main.as_deref()) else {
         return Ok(Vec::new());
     };
-    let main_tree = git.tree(&main, folder)?;
-    let base_tree = match git.merge_base("HEAD", &main) {
+    let plan = plan_against(git, cfg, folder, root, &main)?;
+    if !dry {
+        plan.write(root)?;
+    }
+    Ok(plan.moves)
+}
+
+/// A renumbering that is worked out and not written: a caller with several memories looks at
+/// all of them before it changes one.
+#[derive(Debug, Default)]
+pub struct Renumbering {
+    pub moves: Vec<Move>,
+    /// The export files that change, by their paths under the export root.
+    writes: BTreeMap<String, String>,
+    /// The whole export as it is after that.
+    files: BTreeMap<String, String>,
+}
+
+impl Renumbering {
+    /// Refuses an export that is not readable also after the renumbering: a file with conflict
+    /// markers that it does not settle, or one that is no record. Links are not checked: a
+    /// record of main may name another one that only the pull brings.
+    pub fn check(&self, cfg: &Config) -> Result<()> {
+        load_files(cfg, &self.files).map(|_| ())
+    }
+
+    pub fn write(&self, root: &Path) -> Result<()> {
+        for (p, t) in &self.writes {
+            let path = root.join(p);
+            if let Some(d) = path.parent() {
+                std::fs::create_dir_all(d)?;
+            }
+            std::fs::write(path, t)?;
+        }
+        Ok(())
+    }
+}
+
+/// Works out what [`renumber()`] would do. The export is read also when there is no main, so
+/// that [`Renumbering::check`] sees it.
+pub fn plan_renumber(git: &Git, cfg: &Config, folder: &str, root: &Path) -> Result<Renumbering> {
+    match git.main_ref(cfg.git.main.as_deref()) {
+        Some(main) => plan_against(git, cfg, folder, root, &main),
+        None => Ok(Renumbering {
+            files: read_files(root)?,
+            ..Renumbering::default()
+        }),
+    }
+}
+
+fn plan_against(git: &Git, cfg: &Config, folder: &str, root: &Path, main: &str) -> Result<Renumbering> {
+    let main_tree = git.tree(main, folder)?;
+    let base_tree = match git.merge_base("HEAD", main) {
         Some(b) => git.tree(&b, folder)?,
         None => BTreeMap::new(),
     };
@@ -208,7 +260,7 @@ pub fn renumber(git: &Git, cfg: &Config, folder: &str, root: &Path, dry: bool) -
         // the pull when the pull left markers.
         let (mine, added) = if has_markers(text) {
             let (commit, mine) = ours_before_markers(git, &rel(p))?;
-            let before = match git.merge_base(&commit, &main) {
+            let before = match git.merge_base(&commit, main) {
                 Some(b) => git.tree(&b, folder)?,
                 None => BTreeMap::new(),
             };
@@ -225,7 +277,10 @@ pub fn renumber(git: &Git, cfg: &Config, folder: &str, root: &Path, dry: bool) -
         theirs.insert(p.clone(), main_text);
     }
     if ours.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Renumbering {
+            files,
+            ..Renumbering::default()
+        });
     }
 
     // Free numbers: past every number main or this checkout uses.
@@ -250,9 +305,6 @@ pub fn renumber(git: &Git, cfg: &Config, folder: &str, root: &Path, dry: bool) -
             to,
             title: r.title.clone(),
         });
-    }
-    if dry {
-        return Ok(moves);
     }
 
     let moved = Moved::new(cfg, &moves);
@@ -286,14 +338,8 @@ pub fn renumber(git: &Git, cfg: &Config, folder: &str, root: &Path, dry: bool) -
             writes.insert(p.clone(), write_record(&r));
         }
     }
-    for (p, t) in writes {
-        let path = root.join(&p);
-        if let Some(d) = path.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        std::fs::write(path, t)?;
-    }
-    Ok(moves)
+    files.extend(writes.iter().map(|(p, t)| (p.clone(), t.clone())));
+    Ok(Renumbering { moves, writes, files })
 }
 
 #[cfg(test)]

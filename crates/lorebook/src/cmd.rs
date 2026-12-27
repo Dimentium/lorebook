@@ -340,50 +340,19 @@ pub fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Cmd::View => crate::view::run(&o, dir),
-        Cmd::Check { cues } => {
+        Cmd::Check { books, cues } => {
             let from = start(dir)?;
             let repo = find(&from).ok_or_else(|| Fail::new(3, format!("no {CONFIG} here or above")))?;
             let cfg = lorebook_core::Config::parse(&std::fs::read_to_string(repo.join(CONFIG))?)?;
             let cues = conditions(dir, &cues)?;
-            // The store may not load the export; what it keeps of git's history still serves.
-            let store = crate::ctx::store_path(&repo)
-                .and_then(|p| Ok(Store::open(&p, &cfg)?))
-                .ok();
-            let co = Checkout::open(&repo, &cfg);
-            let checked = check_diagnosed(&cfg, &repo.join(&cfg.root), &co, store.as_ref(), cues.as_ref())?;
-            let (mut found, audit) = (checked.findings, checked.audit);
-            let c = open(dir).ok();
-            // The export does not carry conflicts with records that are never exported.
-            for w in c.iter().flat_map(|c| c.store.conflict_warnings().unwrap_or_default()) {
-                if !found.iter().any(|f| f.rule == w.rule && f.key == w.key) {
-                    found.push(w);
-                }
+            if books {
+                return crate::collection::check(&o, &repo, &cfg, cues.as_ref());
             }
-            let errors = found.iter().filter(|f| f.severity == Severity::Error).count();
-            let note = c
-                .filter(|_| errors == 0)
-                .and_then(|c| crate::agent::cleaning_note(&c.store, &c.cfg));
-            let mut text = findings(&found);
-            if let Some((_, n)) = &note {
-                text = format!("{}\n{n}", text.trim_end());
-            }
-            let more = audit_text(&audit);
-            if !more.is_empty() {
-                text = format!("{}\n{more}", text.trim_end());
-            }
-            o.print(
-                &json!({ "findings": found, "errors": errors, "warnings": found.len() - errors, "cleaning_hints": note.map(|n| n.0).unwrap_or(0),
-                    "diagnostics": audit_json(&audit), "new_warnings": audit.warnings(), "cues": cue_counts(&audit) }),
-                &text,
-            );
-            if errors > 0 {
-                std::process::exit(4);
-            }
-            if audit.warnings() > 0 {
-                std::process::exit(WARNED);
-            }
-            Ok(())
+            let c = check(&repo, &cfg, cues.as_ref())?;
+            o.print(&c.json, &c.text);
+            end_check(c.errors, c.new_warnings)
         }
+        Cmd::MergeConfig => crate::collection::merge_config(&o, dir),
         Cmd::Sync => {
             let c = open(dir)?;
             let n = c
@@ -400,7 +369,8 @@ pub fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Cmd::Status => git_cmd::status_cmd(&o, dir),
-        Cmd::Renumber { dry_run } => git_cmd::renumber_cmd(&o, dir, dry_run),
+        Cmd::Renumber { books: true, dry_run } => crate::collection::renumber(&o, dir, dry_run),
+        Cmd::Renumber { books: false, dry_run } => git_cmd::renumber_cmd(&o, dir, dry_run),
         Cmd::History { key, limit } => git_cmd::history_cmd(&o, dir, &key, limit),
         Cmd::Stale => git_cmd::stale_cmd(&o, dir),
         Cmd::Refs { cmd } => crate::refs_cmd::run(&o, dir, cmd),
@@ -426,6 +396,65 @@ pub fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// What `lb check` says about one memory.
+pub struct Checked {
+    pub json: serde_json::Value,
+    pub text: String,
+    pub errors: usize,
+    pub warnings: usize,
+    pub new_warnings: usize,
+}
+
+/// Checks the memory whose lorebook.toml is in the folder `repo`.
+pub fn check(repo: &Path, cfg: &lorebook_core::Config, cues: Option<&CueSpace>) -> Result<Checked> {
+    // The store may not load the export; what it keeps of git's history still serves.
+    let store = crate::ctx::store_path(repo)
+        .and_then(|p| Ok(Store::open(&p, cfg)?))
+        .ok();
+    let co = Checkout::open(repo, cfg);
+    let checked = check_diagnosed(cfg, &repo.join(&cfg.root), &co, store.as_ref(), cues)?;
+    let (mut found, audit) = (checked.findings, checked.audit);
+    let c = open(Some(repo)).ok();
+    // The export does not carry conflicts with records that are never exported.
+    for w in c.iter().flat_map(|c| c.store.conflict_warnings().unwrap_or_default()) {
+        if !found.iter().any(|f| f.rule == w.rule && f.key == w.key) {
+            found.push(w);
+        }
+    }
+    let errors = found.iter().filter(|f| f.severity == Severity::Error).count();
+    let warnings = found.len() - errors;
+    let note = c
+        .filter(|_| errors == 0)
+        .and_then(|c| crate::agent::cleaning_note(&c.store, &c.cfg));
+    let mut text = findings(&found);
+    if let Some((_, n)) = &note {
+        text = format!("{}\n{n}", text.trim_end());
+    }
+    let more = audit_text(&audit);
+    if !more.is_empty() {
+        text = format!("{}\n{more}", text.trim_end());
+    }
+    Ok(Checked {
+        json: json!({ "findings": found, "errors": errors, "warnings": warnings, "cleaning_hints": note.map(|n| n.0).unwrap_or(0),
+            "diagnostics": audit_json(&audit), "new_warnings": audit.warnings(), "cues": cue_counts(&audit) }),
+        text,
+        errors,
+        warnings,
+        new_warnings: audit.warnings(),
+    })
+}
+
+/// Ends a check: 4 with problems, else 8 when there is something to look at.
+pub fn end_check(problems: usize, new_warnings: usize) -> Result<()> {
+    if problems > 0 {
+        std::process::exit(4);
+    }
+    if new_warnings > 0 {
+        std::process::exit(WARNED);
+    }
+    Ok(())
 }
 
 /// The host's description of conditions, read and checked before anything is written.

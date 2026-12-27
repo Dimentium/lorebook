@@ -1,6 +1,7 @@
 //! lorebook.toml: where the export lives and which kinds of records there are (decision 26).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -267,6 +268,65 @@ pub fn with_include(text: &str, new: &Include) -> Result<(String, Config)> {
         return Err(refused("another setting would change".into()));
     }
     Ok((out, after))
+}
+
+/// The text of lorebook.toml with the includes that two sides of a merge each put at its end,
+/// as [`with_include`] does, theirs before ours; and these includes. Every byte of both sides
+/// stays. Refused when a side did anything else, or when two includes have one name or one path.
+pub fn merge_includes(base: &str, ours: &str, theirs: &str) -> Result<(String, Vec<Include>)> {
+    let before = Config::parse(base)?;
+    let known = before.include.len();
+    let mut expected = before.clone();
+    let mut text = base.to_string();
+    for (side, new) in [("their", theirs), ("our", ours)] {
+        let refused = |why: &str| Error::Config(format!("{side} side {why}"));
+        // What is put on the last line, without a line end before it, changes that line.
+        let whole = |tail: &&str| base.is_empty() || base.ends_with('\n') || tail.starts_with(['\n', '\r']);
+        let tail = new
+            .strip_prefix(base)
+            .filter(whole)
+            .ok_or_else(|| refused("changed what was in the file"))?;
+        let cfg = Config::parse(new).map_err(|e| refused(&format!("cannot be read: {e}")))?;
+        let added = cfg.include.get(known..).unwrap_or_default().to_vec();
+        let mut only = before.clone();
+        only.include.extend(added.iter().cloned());
+        if added.is_empty() || cfg != only {
+            return Err(refused("did not only add includes"));
+        }
+        if !text.is_empty() && !text.ends_with('\n') && !tail.starts_with(['\n', '\r']) {
+            text.push('\n');
+        }
+        text += tail;
+        expected.include.extend(added);
+    }
+    if Config::parse(&text)? != expected {
+        return Err(Error::Config("the two sides together say something else".into()));
+    }
+    let all = expected.include;
+    for (n, i) in all.iter().enumerate().skip(known) {
+        if let Some(other) = all[..n].iter().find(|o| plain_path(&o.path) == plain_path(&i.path)) {
+            return Err(Error::Config(format!(
+                "the includes {} and {} have one path, {}",
+                other.name, i.name, i.path
+            )));
+        }
+    }
+    Ok((text, all[known..].to_vec()))
+}
+
+/// A path without `.` and, where its names allow it, without `..`.
+fn plain_path(path: &str) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in Path::new(path).components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir if out.file_name().is_some() => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// The lorebook.toml of a new book: the one of `lb init` with an id.
@@ -559,6 +619,58 @@ mod tests {
         for (taken, name) in [(new.as_str(), "infra"), (text, "a/b"), ("include = []\n", "infra")] {
             assert!(with_include(taken, &book(name)).is_err(), "{name} in {taken}");
         }
+    }
+
+    #[test]
+    fn includes_of_two_sides_are_joined_and_nothing_else() {
+        let book = |name: &str, path: &str| Include {
+            name: name.into(),
+            path: path.into(),
+            about: Some("x".into()),
+        };
+        let add = |text: &str, name: &str, path: &str| with_include(text, &book(name, path)).unwrap().0;
+        for base in [
+            "",
+            "root = \"mem\" # ours\n",
+            "[[include]]\nname = \"old\"\npath = \"books/old\"",
+        ] {
+            let theirs = add(base, "b", "books/b");
+            let ours = add(&add(base, "a", "books/a"), "c", "books/c");
+            let (text, added) = merge_includes(base, &ours, &theirs).unwrap();
+            assert_eq!(text, format!("{theirs}{}", &ours[base.len()..]));
+            assert_eq!(
+                added,
+                [book("b", "books/b"), book("a", "books/a"), book("c", "books/c")]
+            );
+        }
+
+        let base = "root = \"mem\"\n\n[[include]]\nname = \"old\"\npath = \"books/old\"\n";
+        let ours = add(base, "a", "books/a");
+        // Written by hand, without a last line end.
+        let by_hand = format!("{base}[[include]] # mine\nname = \"b\"\npath = \"books/b\"");
+        let joined = merge_includes(base, &by_hand, &by_hand.replace("b\"", "c\""))
+            .unwrap()
+            .0;
+        assert_eq!(joined.matches("# mine\n").count(), 2);
+        for theirs in [
+            add(base, "a", "books/b"),
+            add(base, "b", "books/a"),
+            add(base, "b", "./books/x/../a/"),
+            add(base, "b", "books/old"),
+            add(&base.replace("mem", "new"), "b", "books/b"),
+            add(&format!("{base}about = \"y\"\n"), "b", "books/b"),
+            format!("{}\n[git]\nmain = \"x\"\n", add(base, "b", "books/b")),
+            format!("{base}# a note\n"),
+            format!("{base}[[include"),
+            base.into(),
+            String::new(),
+        ] {
+            assert!(merge_includes(base, &ours, &theirs).is_err(), "{theirs}");
+            assert!(merge_includes(base, &theirs, &ours).is_err(), "{theirs}");
+        }
+        let cut = base.trim_end();
+        let on_the_line = add(&format!("{cut} # y"), "b", "books/b");
+        assert!(merge_includes(cut, &add(cut, "a", "books/a"), &on_the_line).is_err());
     }
 
     #[test]
