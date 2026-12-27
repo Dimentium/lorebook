@@ -1,6 +1,7 @@
 //! lb: the memory of a project for coding agents (lorebook).
 
 mod agent;
+mod book_cmd;
 mod cmd;
 mod ctx;
 mod diagnostics;
@@ -73,6 +74,12 @@ pub enum Cmd {
         #[command(subcommand)]
         cmd: Option<AreaCmd>,
     },
+    /// The books: the memories that lorebook.toml includes, what belongs in each and whether it
+    /// is on this machine; `lb book new NAME --about …` makes one.
+    Book {
+        #[command(subcommand)]
+        cmd: Option<BookCmd>,
+    },
     /// Add a record. A decision gets its number at once. Exit 8: it is saved, and there is
     /// something to look at (a similar record, a lesson that never applies). Do not repeat it.
     Add(AddArgs),
@@ -86,6 +93,20 @@ pub enum Cmd {
         /// The version you read (lb show prints it).
         #[arg(long)]
         base: String,
+    },
+    /// Move records to a book, all of them or none: `lb move unsorted:d-0003 --to infra`. A
+    /// decision gets the next number there, other records keep their key. Linked records move
+    /// together; a note names every text that still points to the old place.
+    Move {
+        /// name:KEY in a book, or KEY in this memory; all from one place.
+        #[arg(required = true, value_name = "KEY")]
+        keys: Vec<String>,
+        /// The name of the book (lb book lists them).
+        #[arg(long, value_name = "BOOK")]
+        to: String,
+        /// Check and show what would move.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Link two records that contradict each other, or explain why they are compatible.
     Conflict {
@@ -204,6 +225,19 @@ pub enum Cmd {
     Pending,
     /// Take files lb did not write into the memory as they are: new version, canonical form.
     Adopt { files: Vec<String> },
+}
+
+#[derive(Subcommand)]
+pub enum BookCmd {
+    /// Make a book in books/NAME and include it here. It gets an id: copies of one book have
+    /// the same, another book with this name has another.
+    New {
+        /// ASCII letters, digits, - and _; its keys are NAME:KEY here.
+        name: String,
+        /// What belongs in it, in a sentence: whoever writes chooses the book by this.
+        #[arg(long)]
+        about: String,
+    },
 }
 
 #[derive(Subcommand)]

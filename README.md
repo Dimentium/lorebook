@@ -340,6 +340,26 @@ lb import --prompt --area train            # a task for an agent that completes 
   or a record changed since; make the list again. Exit 6: a rule, such as an area whose proposal was not chosen. With
   `--json` the reasons are in `problems`. The first lesson adds the kind `lesson` to `lorebook.toml`.
 
+## Books
+
+A collection of knowledge can be several memories, one for each subject. This one includes them, so `lb search`, `lb show`
+and `lb context --query` read all of them here, with keys such as `infra:d-0003`.
+
+```sh
+lb book new infra --about "Machines, secrets, tunnels, CI"   # books/infra, included in this lorebook.toml
+lb book                                                      # what belongs in each book, its id, is it here
+lb -C books/infra add --title "…" --text "…"                 # each book is written in its own folder
+lb move unsorted:d-0003 --to infra                           # from one book to another
+```
+
+- **The id** is in the `lorebook.toml` of the book and goes with every copy of its folder. Two books with one name and two
+  ids are different books: do not mix them.
+- **A book that is not on this machine** is skipped with a note. `lb book new` does not make another one with its name.
+- **A move** is done as a whole or not at all. A decision gets the next number of the other book, records of other kinds
+  keep their key, and references between the moved records follow. Linked records (`replaces`, `why`, a conflict) move only
+  together: lb names the ones to add. Refs to files do not move, since they are relative to the folder of the memory.
+  When a text still names a record in the other book, a note says which one: correct it with `lb edit`.
+
 ## More
 
 `[[include]]` makes another repository's memory searchable (read only); `lb defrag --prompt` prints a cleaning task;

@@ -36,9 +36,12 @@
 //! one record with its links and replacement chain, and its commits. `lb show`, `lb search`
 //! and the pages of `lb view` come from it.
 //!
+//! [`move_records`] takes records from one memory to another, with their links or not at all.
+//!
 //! The library reads no environment and no current folder and never prints: paths, dates
 //! and authors come from the caller.
 
+mod books;
 mod branch;
 mod chunk;
 mod config;
@@ -73,11 +76,12 @@ mod usage;
 mod validate;
 mod view;
 
+pub use books::{Mention, Side, Transfer, move_records};
 pub use branch::{Entry, Pending, Status, has_markers, others_pending, status};
 pub use chunk::{Chunk, ChunkKind, cut};
 pub use config::{
-    CM_INIT_TEXT, Config, INIT_TEXT, Include, KindDef, Template, Var, cm_kinds, default_kinds, kind_text, slug,
-    with_kind,
+    CM_INIT_TEXT, Config, INIT_TEXT, Include, KindDef, Template, Var, book_text, cm_kinds, default_kinds, kind_text,
+    slug, with_include, with_kind,
 };
 pub use conflict::{
     CONFLICT, Closure, Conflict, ConflictChange, ConflictSide, ConflictState, ConflictView, NewConflict, Resolution,

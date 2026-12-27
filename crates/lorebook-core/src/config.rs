@@ -19,6 +19,10 @@ pub struct Config {
     /// Who writes this memory: none for lb itself, "cm" when cm owns it (decision 22).
     #[serde(default)]
     pub owner: Option<String>,
+    /// Tells this memory from another one with the same name: copies of one book have one id.
+    /// `lb book new` writes it.
+    #[serde(default)]
+    pub id: Option<String>,
     #[serde(default)]
     pub tokens: Tokens,
     #[serde(default)]
@@ -53,6 +57,9 @@ pub struct Include {
     pub name: String,
     /// The folder of its lorebook.toml, relative to this one.
     pub path: String,
+    /// What belongs in it, for whoever chooses where to write.
+    #[serde(default)]
+    pub about: Option<String>,
 }
 
 /// How lb finds the main line in git.
@@ -186,6 +193,7 @@ impl Default for Config {
             format: 1,
             root: default_root(),
             owner: None,
+            id: None,
             tokens: Tokens::default(),
             kinds: default_kinds(),
             spruce: Spruce::default(),
@@ -236,6 +244,35 @@ pub fn with_kind(text: &str, name: &str, def: &KindDef) -> Result<(String, Confi
         return Err(refused("another setting would change".into()));
     }
     Ok((new, after))
+}
+
+/// The text of lorebook.toml with one more include at its end, and what it says then. Every
+/// byte that was there stays. Refused when the file cannot take it: the name is in use or is no
+/// name, or the includes are written in a way that a table cannot follow.
+pub fn with_include(text: &str, new: &Include) -> Result<(String, Config)> {
+    let quoted = |s: &str| toml::Value::from(s).to_string();
+    let mut out = format!(
+        "{text}\n[[include]]\nname = {}\npath = {}\n",
+        quoted(&new.name),
+        quoted(&new.path)
+    );
+    if let Some(about) = &new.about {
+        out += &format!("about = {}\n", quoted(about));
+    }
+    let refused = |why: String| Error::Config(format!("the include {} cannot be added: {why}", new.name));
+    let mut expected = Config::parse(text)?;
+    expected.include.push(new.clone());
+    let after = Config::parse(&out).map_err(|e| refused(e.to_string()))?;
+    if after != expected {
+        return Err(refused("another setting would change".into()));
+    }
+    Ok((out, after))
+}
+
+/// The lorebook.toml of a new book: the one of `lb init` with an id.
+pub fn book_text(id: &str) -> String {
+    let id = format!("\nid = \"{id}\"   # the same in every copy of this book, another in every other book\n\n");
+    INIT_TEXT.replacen("\n\n", &id, 1)
 }
 
 /// The lorebook.toml of a project whose memory cm owns (decision 22): lb reads cm's
@@ -505,6 +542,30 @@ mod tests {
         ] {
             assert!(with_kind(taken, "lesson", lesson).is_err(), "{taken}");
         }
+    }
+
+    #[test]
+    fn an_include_is_added_and_nothing_else_changes() {
+        let book = |name: &str| Include {
+            name: name.into(),
+            path: format!("books/{name}"),
+            about: Some("Quotes \" and \\ stay".into()),
+        };
+        let text = "root = \"mem\" # ours\n\n[[include]]\nname = \"old\"\npath = \"books/old\"";
+        let (new, cfg) = with_include(text, &book("infra")).unwrap();
+        assert!(new.starts_with(text));
+        assert_eq!(cfg.include[1], book("infra"));
+        assert_eq!(cfg.include[0].about, None);
+        for (taken, name) in [(new.as_str(), "infra"), (text, "a/b"), ("include = []\n", "infra")] {
+            assert!(with_include(taken, &book(name)).is_err(), "{name} in {taken}");
+        }
+    }
+
+    #[test]
+    fn a_book_has_its_id_before_the_tables() {
+        let cfg = Config::parse(&book_text("b-1")).unwrap();
+        assert_eq!(cfg.id.as_deref(), Some("b-1"));
+        assert_eq!(Config { id: None, ..cfg }, Config::parse(INIT_TEXT).unwrap());
     }
 
     #[test]

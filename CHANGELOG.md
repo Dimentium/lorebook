@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0+dk.3
+
+- `lb book new NAME --about "…"` makes a memory in `books/NAME` and includes it in this one. The book gets an `id`: copies
+  of one book have the same, another book with the same name has another. `lb book` lists the included memories: what
+  belongs in each, how many records it has, its id, and whether it is on this machine.
+- `lb move KEY… --to BOOK` moves records between this memory and its books, all of them or none. A decision gets the next
+  number there, and references between the moved records follow. Linked records move only together. A text that still
+  names a record in the other place is reported. `--dry-run` checks and writes nothing.
+- `lorebook.toml` takes `id` at the top and `about` in an `[[include]]`. An older lb refuses a file with these settings.
+- `lb renumber` no longer takes the new number of one record for the old number of another one, and leaves `name:KEY` of
+  an included memory as it is.
+- lorebook-core: `move_records` with `Side`, `Transfer` and `Mention`, `with_include`, `book_text`, `Config::id` and
+  `Include::about`.
+
 ## 0.2.0+dk.2
 
 - `lb add` and `lb edit` take `--extra NAME=TEXT`: head fields of your own, a list when a name comes again. An edit keeps

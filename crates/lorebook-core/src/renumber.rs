@@ -77,23 +77,42 @@ pub fn rewrite_prose(text: &str, word: &str, map: &BTreeMap<u64, u64>) -> String
     out
 }
 
-/// Rewrites whole keys (`d-0040`), not parts of longer words.
+/// Where a text names a key of this memory: a whole word, and not `name:KEY` of another memory.
+fn places<'a>(text: &'a str, key: &'a str) -> impl Iterator<Item = usize> + 'a {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_');
+    text.match_indices(key).map(|(at, _)| at).filter(move |at| {
+        let mut before = text[..*at].chars().rev();
+        let last = before.next();
+        let foreign = last == Some(':') && word(before.next());
+        !word(last) && !foreign && !word(text[at + key.len()..].chars().next())
+    })
+}
+
+/// Whether a text names a key of this memory.
+pub(crate) fn names_key(text: &str, key: &str) -> bool {
+    places(text, key).next().is_some()
+}
+
+/// Rewrites whole keys (`d-0040`), not parts of longer words and not keys of another memory
+/// (`main:d-0040`). Every key is looked up once: the new key of one record may be the old key of
+/// another.
 pub fn rewrite_keys(text: &str, keys: &BTreeMap<String, String>) -> String {
-    let mut out = text.to_string();
+    let mut found: Vec<(usize, &str, &str)> = Vec::new();
     for (from, to) in keys {
-        let mut res = String::with_capacity(out.len());
-        let mut rest = out.as_str();
-        while let Some(at) = rest.find(from.as_str()) {
-            let before = rest[..at].chars().next_back();
-            let after = rest[at + from.len()..].chars().next();
-            let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_');
-            res.push_str(&rest[..at]);
-            res.push_str(if word(before) || word(after) { from } else { to });
-            rest = &rest[at + from.len()..];
-        }
-        res.push_str(rest);
-        out = res;
+        found.extend(places(text, from).map(|at| (at, from.as_str(), to.as_str())));
     }
+    found.sort_by_key(|(at, from, _)| (*at, std::cmp::Reverse(from.len())));
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for (at, from, to) in found {
+        if at < done {
+            continue;
+        }
+        out.push_str(&text[done..at]);
+        out.push_str(to);
+        done = at + from.len();
+    }
+    out.push_str(&text[done..]);
     out
 }
 
@@ -300,6 +319,18 @@ mod tests {
         assert_eq!(
             rewrite_keys("d-0040, d-00401, xd-0040 and [d-0040]", &keys),
             "d-0042, d-00401, xd-0040 and [d-0042]"
+        );
+    }
+
+    #[test]
+    fn a_new_key_is_not_taken_for_an_old_one() {
+        let keys = BTreeMap::from([
+            ("d-0001".to_string(), "d-0002".to_string()),
+            ("d-0002".to_string(), "d-0003".to_string()),
+        ]);
+        assert_eq!(
+            rewrite_keys("d-0001, d-0002, main:d-0001; see: d-0001", &keys),
+            "d-0002, d-0003, main:d-0001; see: d-0002"
         );
     }
 }

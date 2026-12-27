@@ -3,14 +3,14 @@ key = "spec-cli"
 kind = "spec"
 area = "cli"
 state = "active"
-version = "v-aa59818d913835aa"
-seq = 22
-base = "v-6e564f3a17508b2e"
+version = "v-f520a2480b76720e"
+seq = 23
+base = "v-aa59818d913835aa"
 author = "agent"
 human = false
 adr = false
 title = "cli spec"
-at = 2026-12-26
+at = 2026-12-27
 ```
 
 # lb command
@@ -36,3 +36,5 @@ at = 2026-12-26
 - `lb agent hook CLIENT` reads one event from stdin and prints the answer of the client's protocol or nothing (`{}` for Cursor); always exit 0. (new-hook-clock)
 - `lb mcp` speaks JSON-RPC over stdin and stdout until stdin ends; tools answer as the commands, errors carry their exit code. (new-session-mcp)
 - lb reads the git dir, the branch and the branches of a plain checkout from its files and asks git in every other case; on macOS it starts the git behind /usr/bin/git directly. (new-git-files)
+- `lb book` lists the included memories; `lb book new NAME --about …` makes one in books/NAME with an id, and never a second one of a name that lorebook.toml has. (decision 100)
+- `lb move KEY… --to BOOK` moves records with all their links or not at all; a text that names a record in the other place is a note, not an error. (decision 101)

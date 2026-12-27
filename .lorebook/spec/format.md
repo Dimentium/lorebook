@@ -3,14 +3,14 @@ key = "spec-format"
 kind = "spec"
 area = "format"
 state = "active"
-version = "v-6748474f1243fefe"
-seq = 16
-base = "v-a414bd5bb6919b0e"
+version = "v-95234d6753dbe6cf"
+seq = 17
+base = "v-6748474f1243fefe"
 author = "agent"
 human = false
 adr = false
 title = "format spec"
-at = 2026-12-26
+at = 2026-12-27
 ```
 
 # Record format
@@ -32,3 +32,5 @@ at = 2026-12-26
 - Refs and area paths name files, folders and globset masks relative to the project root; :line and #anchor stay in the text and do not match. (decision "What a ref and an area path can name")
 - What git and the index know about links stays outside the export; refs and paths are never rewritten for a rename. (decision "Links follow files through confirmed renames")
 - A lesson in the form Cue/Lesson/Evidence can be changed by one field; a free-text lesson only as a whole. The host's description of its tasks and the warnings are never stored or exported. (decision "The host describes its tasks; a lesson no task fits is reported")
+- `id` in lorebook.toml is the same in every copy of a book; `about` in an include says what belongs in that memory. (decision 100)
+- Links do not cross memories; a record that moves gets its number and its version in the new memory. `name:KEY` in a text is a key of another memory and is never rewritten. (decision 101)

@@ -369,7 +369,7 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    fn next_number(&self, kind: &str) -> Result<i64> {
+    pub(crate) fn next_number(&self, kind: &str) -> Result<i64> {
         let max: Option<i64> = self
             .conn
             .query_row("SELECT MAX(number) FROM records WHERE kind = ?1", [kind], |r| r.get(0))?;

@@ -198,6 +198,8 @@ pub fn run(cli: Cli) -> Result<()> {
         },
         Cmd::Mcp => crate::agent::mcp(dir),
         Cmd::Area { cmd } => area(&o, dir, cmd),
+        Cmd::Book { cmd } => crate::book_cmd::book(&o, dir, cmd),
+        Cmd::Move { keys, to, dry_run } => crate::book_cmd::move_to(&o, dir, &keys, &to, dry_run),
         Cmd::Add(a) => add(&o, dir, a),
         Cmd::Edit(e) => edit(&o, dir, e),
         Cmd::Retire { key, base } => {
