@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.1+dk.1
+
+- This fork now has everything of lorebook 0.2.1, together with its own changes up to 0.2.0+dk.5.
+
+## 0.2.1
+
+- **`lb view` shows records as formatted Markdown**: headings, bold and italic, lists, quotes, tables, code and links in place
+  of the raw signs, in the text and in the short part. Wide tables and long code scroll by themselves. Titles, paths and
+  search results stay plain text.
+- The key of a record in the text (`d-0001`, `port:d-0001`, `[[d-0001]]`) opens that record, in the memory the text means. A key
+  that leads to no record stays text.
+- HTML in a record is shown as it is written and never runs. Links lead outside only with `http`, `https` and `mailto`, open
+  in a new tab when you choose them and do not say where you came from. Images are named, not loaded.
+- lorebook-core: `Store::land` puts the number of a new record also in the text of the drafts that name it by its draft key,
+  whatever their order and carrier: `(decision new-foo)` becomes `(decision 98)`, any other `new-foo` becomes `d-0098`. The
+  version of a landed record is always the hash of its final content; a draft that waits keeps the version its host knows.
+- `lb search-eval --timings` asks a first Russian answer over the budget again, at most 3 times in all, and counts the fastest
+  try: one pause of the machine is no slow search. Every try over the budget is listed in the output. The budget stays 300 ms.
+
 ## 0.2.0+dk.5
 
 - `lb check --books` checks this memory and every book that its `lorebook.toml` includes, and names the book of each result.

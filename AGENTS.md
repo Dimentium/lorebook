@@ -1,6 +1,11 @@
 lorebook keeps the memory of a project for coding agents; its command is `lb` (`lb show d-0001`).
 
-This is a fork (Dimentium/lorebook). spruce and cm are tools of the original project and are not used here: use plain git, and write the memory with `lb`. Where the text below names spruce or cm, this line wins.
+This is a fork (Dimentium/lorebook). Where the text below differs from these rules, these rules win:
+
+- spruce and cm are tools of the original project and are not used here. Use plain git.
+- The project memory (`.lorebook/`, `lorebook.toml`) belongs to the original project and is read-only here. Read it with `lb`. `owner = "cm"` makes lb refuse every write: do not remove it. When you merge upstream, take both from upstream unchanged.
+- The project memory does not describe the changes of the fork. Their decisions are in the owner's personal book: `lb -C ~/knowledge search <words>`. Do not add records or spec bullets here.
+- Hooks are silent with `owner = "cm"`: call `lb context` yourself.
 
 ## Memory of this repository
 
