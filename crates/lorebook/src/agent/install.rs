@@ -30,7 +30,7 @@ pub(super) const SKILL_FILE: &str = ".claude/skills/lorebook/SKILL.md";
 const POINTER: &str = "@AGENTS.md\n";
 
 /// The skill as earlier versions of lb wrote it (SHA-256): such a file is lb's own.
-pub(super) const OLD_SKILLS: [&str; 10] = [
+pub(super) const OLD_SKILLS: [&str; 11] = [
     "9e87140e7ffdeaba74c0871bef797e5233c0bfcdedb08128b334e316cbf76197",
     "505dd4dfb935a57c5ed2e8ceadc1277d6ec6812fcf3740594a4ff1c49c4eff5e",
     "6e109f92bb2295d538ad94962916b5490367484460493b44e5b138626f010794",
@@ -41,6 +41,7 @@ pub(super) const OLD_SKILLS: [&str; 10] = [
     "bcfbe3966e7802c0aa558b5fae48633ae65edcfc89bd0ae5d1228c2e8e5f6a4a",
     "57a6999143d9c5c1e0de8e54198e0074303223b6e067b1e4f6d8fbbee509f2df",
     "89ed981261456925aef9773afb4ee9828a00083b648d2d5846b5cd2c5501a487",
+    "c7bab2dc5bb43ca2f5d9291f18008b12cff8cf562845ca89a5a415d87156d932",
 ];
 
 /// The blocks earlier versions of lb put into AGENTS.md and the others, without their marks.

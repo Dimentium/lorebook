@@ -428,6 +428,7 @@ fn selection(r: &Request) -> Result<Selection, Refused> {
         kind: r.get("kind").map(String::from),
         areas: r.get("area").map(String::from).into_iter().collect(),
         states,
+        ..Selection::default()
     })
 }
 

@@ -52,15 +52,17 @@ const FIELDS: [&str; 18] = [
 
 /// Refuses fields of a kind that the head of a file cannot hold next to its own.
 pub(crate) fn check_extra(extra: &toml::Table) -> Result<()> {
-    for k in extra.keys() {
-        if FIELDS.contains(&k.as_str()) {
-            return Err(Error::Rule(format!("{k} is a field of every record, not an extra one")));
-        }
-        if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-            return Err(Error::Rule(format!(
-                "«{k}» cannot name an extra field: a name is ASCII letters, digits, - and _"
-            )));
-        }
+    extra.keys().try_for_each(|k| check_extra_name(k))
+}
+
+pub(crate) fn check_extra_name(k: &str) -> Result<()> {
+    if FIELDS.contains(&k) {
+        return Err(Error::Rule(format!("{k} is a field of every record, not an extra one")));
+    }
+    if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(Error::Rule(format!(
+            "«{k}» cannot name an extra field: a name is ASCII letters, digits, - and _"
+        )));
     }
     Ok(())
 }

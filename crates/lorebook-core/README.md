@@ -9,6 +9,8 @@ The library behind [`lb`](https://github.com/bobuk/lorebook): the memory of a pr
 - A context block for an agent that never goes over its token budget (4000 by default): the mandatory rules of the areas,
   then the closest chunks by one ranking, each text once, and the complete list of what is left out in
   `Context::omissions`. A budget under the mandatory part is `Error::Budget` with the one that is enough.
+- Extra head fields in questions: an `ExtraText` limits a list, a search or a context to records with this text (`extra`), or
+  puts them before others that match about as well (`prefer_extra`).
 - The same choice for a session that did not ask: `Store::deliver` leaves out weak matches and what the session was given
   (`Deliveries`, a file of its own next to the store), and gives nothing when nothing is left. A delivery that is not
   confirmed comes again.

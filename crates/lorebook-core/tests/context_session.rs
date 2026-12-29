@@ -595,3 +595,185 @@ fn an_old_store_and_its_export_are_read_and_stay_as_they_are() {
         "{named:?}"
     );
 }
+
+/// What a filter left out was never offered: the area is known for this filter only.
+#[test]
+fn a_filtered_delivery_covers_its_area_for_the_same_filter_only() {
+    let mut s = memory();
+    let mut tagged = |title: &str, tags: &str| {
+        let new = New {
+            kind: "decision".into(),
+            area: Some("seats".into()),
+            title: title.into(),
+            body: format!("{title}."),
+            extra: toml::from_str(tags).unwrap(),
+            author: "agent".into(),
+            at: "2026-12-24".into(),
+            ..New::default()
+        };
+        s.add(&cfg(), new).unwrap().record.key
+    };
+    let red = tagged("Red seats", "tag = [\"red\", \"both\"]");
+    let blue = tagged("Blue seats", "tag = [\"blue\", \"both\"]");
+    let ask = |extra: &[&str]| Ask {
+        areas: vec!["seats".into()],
+        extra: extra.iter().map(|e| ExtraText::parse(e).unwrap()).collect(),
+        ..Ask::default()
+    };
+    let mut d = Deliveries::in_memory().unwrap();
+    let one = scope("one");
+    let first = shown(&give(&s, &mut d, &one, &ask(&["tag=red", "tag=both"])).unwrap());
+    assert!(first.contains(&format!("{red}#1")) && !first.contains(&format!("{blue}#1")));
+    // Another decision for the same filter is no news in a known area, in any order of the filter.
+    let new = New {
+        kind: "decision".into(),
+        area: Some("seats".into()),
+        title: "Dark red seats".into(),
+        body: "Dark red seats.".into(),
+        extra: toml::from_str("tag = [\"red\", \"both\"]").unwrap(),
+        author: "agent".into(),
+        at: "2026-12-24".into(),
+        ..New::default()
+    };
+    let dark = s.add(&cfg(), new).unwrap().record.key;
+    assert!(give(&s, &mut d, &one, &ask(&["tag=both", "tag=red"])).is_none());
+    // Another filter brings its own records, and nothing twice.
+    let second = give(&s, &mut d, &one, &ask(&["tag=blue"])).unwrap();
+    assert_eq!(shown(&second), [format!("{blue}#1")]);
+    // Without a filter comes the rest; then the area is known for every filter.
+    let third = shown(&give(&s, &mut d, &one, &ask(&[])).unwrap());
+    assert!(
+        third.contains(&format!("{dark}#1")) && third.contains(&"d-0001#1".into()),
+        "{third:?}"
+    );
+    assert!(!third.contains(&format!("{red}#1")) && !third.contains(&format!("{blue}#1")));
+    for filter in [&[][..], &["tag=red"], &["tag=both"]] {
+        assert!(give(&s, &mut d, &one, &ask(filter)).is_none(), "{filter:?}");
+    }
+}
+
+/// Red records hide no blue one that the session does not have, at any limit before the sieve.
+#[test]
+fn what_a_filtered_delivery_gave_takes_no_place_later() {
+    let tagged = |s: &mut Store, kind: &str, title: &str, tag: &str, refs: &[&str]| {
+        let new = New {
+            kind: kind.into(),
+            area: Some("seats".into()),
+            title: title.into(),
+            body: format!("{title}."),
+            refs: refs.iter().map(|r| r.to_string()).collect(),
+            extra: toml::from_str(&format!("tag = \"{tag}\"")).unwrap(),
+            author: "agent".into(),
+            at: "2026-12-24".into(),
+            ..New::default()
+        };
+        format!("{}#1", s.add(&cfg(), new).unwrap().record.key)
+    };
+    let red = || vec![ExtraText::parse("tag=red").unwrap()];
+    let one = scope("one");
+    // The newest decisions of an area; the second time the red one also links to the path.
+    for (used, refs) in [(false, &[][..]), (true, &[]), (false, &["src/seats/red.rs"])] {
+        let mut s = memory();
+        let old = tagged(&mut s, "decision", "Blue seats", "blue", &[]);
+        let new = tagged(&mut s, "decision", "Red seats", "red", refs);
+        if used {
+            s.start_usage(500).unwrap();
+        }
+        // Where use is observed, one more: the kept place goes to d-0001, which nobody got.
+        let ask = |extra| Ask {
+            decisions: 1 + usize::from(used),
+            extra,
+            ..paths(&["src/seats/red.rs"])
+        };
+        let mut d = Deliveries::in_memory().unwrap();
+        let first = shown(&give(&s, &mut d, &one, &ask(red())).unwrap());
+        assert!(first.contains(&new) && !first.contains(&old), "{first:?}");
+        let second = shown(&give(&s, &mut d, &one, &ask(vec![])).unwrap());
+        assert!(
+            second.contains(&old) && !second.contains(&new),
+            "{used} {refs:?}: {second:?}"
+        );
+        assert!(give(&s, &mut d, &one, &ask(vec![])).is_none(), "the area is known now");
+    }
+    // What a query finds, without an area and in one.
+    for (kind, reds) in [("decision", 1), ("decision", 13), ("doc", 13)] {
+        for areas in [vec![], vec!["seats".to_string()]] {
+            let mut s = memory();
+            for i in 0..reds {
+                tagged(&mut s, kind, &format!("Lamps {i}"), "red", &[]);
+            }
+            let blue = tagged(&mut s, kind, "Lamps that are blue", "blue", &[]);
+            let ask = |extra| Ask {
+                decisions: if extra == red() { 20 } else { 1 },
+                extra,
+                areas: areas.clone(),
+                ..query("lamps")
+            };
+            let mut d = Deliveries::in_memory().unwrap();
+            // Twelve at most come at once.
+            while let Some(got) = give(&s, &mut d, &one, &ask(red())) {
+                assert!(!shown(&got).contains(&blue));
+            }
+            let last = give(&s, &mut d, &one, &ask(vec![])).map(|got| shown(&got));
+            assert!(
+                last.as_ref().is_some_and(|l| l.contains(&blue)),
+                "{kind} {reds} {areas:?}: {last:?}"
+            );
+        }
+    }
+}
+
+/// Nor does a decision that says what a spec of the filtered delivery said.
+#[test]
+fn a_decision_that_repeats_a_delivered_spec_takes_no_place_later() {
+    let one = scope("one");
+    let ship_area = vec!["ships".to_string()];
+    let seat_area = vec!["seats".to_string()];
+    // A mandatory rule of the area, one of the area above, a bullet, and one that a query found.
+    for (said, first_areas, q) in [
+        ("A paid seat is never dropped.", &seat_area, None),
+        ("Times are in UTC.", &seat_area, None),
+        ("Children sit next to an adult.", &seat_area, None),
+        ("Gulls steal sandwiches.", &ship_area, Some("gulls steal sandwiches")),
+    ] {
+        for refs in [&[][..], &["src/seats/red.rs"]] {
+            let mut s = memory();
+            put(
+                &mut s,
+                "spec",
+                "ships",
+                "ships spec",
+                "## Deck\n\n- Gulls steal sandwiches.",
+                &[],
+            );
+            for key in ["spec-seats", "spec-ships"] {
+                let base = s.record(key).unwrap().version;
+                let e = Edit {
+                    extra: Some(toml::from_str("tag = \"red\"").unwrap()),
+                    author: "agent".into(),
+                    at: "2026-12-25".into(),
+                    ..Edit::default()
+                };
+                s.edit(&cfg(), key, &base, e).unwrap();
+            }
+            let twin = put(&mut s, "decision", "seats", "The same again", said, refs).key;
+            let mut d = Deliveries::in_memory().unwrap();
+            let red = Ask {
+                areas: first_areas.clone(),
+                extra: vec![ExtraText::parse("tag=red").unwrap()],
+                ..Ask::default()
+            };
+            let first = give(&s, &mut d, &one, &red).unwrap();
+            assert!(first.text.contains(said), "{}", first.text);
+            let ask = Ask {
+                areas: seat_area.clone(),
+                query: q.map(Into::into),
+                decisions: 1,
+                ..paths(&["src/seats/red.rs"])
+            };
+            let second = give(&s, &mut d, &one, &ask).map(|got| shown(&got)).unwrap_or_default();
+            assert!(second.contains(&"d-0001#1".into()), "{said} {refs:?}: {second:?}");
+            assert!(!second.contains(&format!("{twin}#1")), "{said} {refs:?}: {second:?}");
+        }
+    }
+}

@@ -17,6 +17,7 @@ mod view;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
+use lorebook_core::ExtraText;
 
 #[derive(Parser)]
 #[command(name = "lb", version, about = "lorebook: the memory of a project for coding agents")]
@@ -142,6 +143,10 @@ pub enum Cmd {
         /// Search other branches' pending versions instead (keys come back as branch:KEY).
         #[arg(long)]
         pending: bool,
+        #[command(flatten)]
+        only: OnlyExtra,
+        #[command(flatten)]
+        prefer: PreferExtra,
     },
     /// Measure search on a bundled invented memory: how often the right record is first and
     /// among the first five, for Russian and English questions. Never opens the memory here.
@@ -161,7 +166,8 @@ pub enum Cmd {
     },
     /// What to know before work: the mandatory rules of the areas of these files, then the
     /// closest chunks of their specs, of decisions and of what --query finds, inside --budget
-    /// tokens. What does not fit is listed with the commands that show it.
+    /// tokens. What does not fit is listed with the commands that show it. --extra chooses among
+    /// the closest chunks: the mandatory rules and the other sides of open conflicts stay.
     Context {
         paths: Vec<PathBuf>,
         #[arg(long)]
@@ -174,6 +180,10 @@ pub enum Cmd {
         /// At most this many decisions of this memory.
         #[arg(long, default_value_t = lorebook_core::DEFAULT_DECISIONS)]
         decisions: usize,
+        #[command(flatten)]
+        only: OnlyExtra,
+        #[command(flatten)]
+        prefer: PreferExtra,
     },
     /// Serve this memory to an agent as MCP tools on stdin and stdout: context, search, show,
     /// add and edit. The client starts it; it ends with the session and listens nowhere.
@@ -186,6 +196,8 @@ pub enum Cmd {
         area: Option<String>,
         #[arg(long)]
         all: bool,
+        #[command(flatten)]
+        only: OnlyExtra,
     },
     /// Read this memory in the browser: areas, records, search, links and commits. Listens on
     /// 127.0.0.1 only, writes nothing, ends with Ctrl+C. --json prints the address as one
@@ -237,6 +249,24 @@ pub enum Cmd {
     Pending,
     /// Take files lb did not write into the memory as they are: new version, canonical form.
     Adopt { files: Vec<String> },
+}
+
+/// Which records to read, by the head fields that `lb add --extra` writes.
+#[derive(Args)]
+pub struct OnlyExtra {
+    /// Only records whose extra field NAME is exactly TEXT, or a list that has it. Repeat it:
+    /// every one has to hold.
+    #[arg(long = "extra", value_name = "NAME=TEXT", value_parser = ExtraText::parse)]
+    pub extra: Vec<ExtraText>,
+}
+
+/// Which records to read first, by the same fields.
+#[derive(Args)]
+pub struct PreferExtra {
+    /// Records whose extra field NAME is TEXT, or a list that has it, come before others that
+    /// match about as well; the others stay. Repeat it: any one is enough.
+    #[arg(long, value_name = "NAME=TEXT", value_parser = ExtraText::parse)]
+    pub prefer_extra: Vec<ExtraText>,
 }
 
 #[derive(Subcommand)]

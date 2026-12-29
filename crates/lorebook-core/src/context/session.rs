@@ -8,7 +8,7 @@
 //! not bring the same text, and a claim that nobody confirmed ends by itself: the text comes
 //! again with the next event.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use super::{Ask, Context, DEFAULT_BUDGET, Fresh, Piece};
 use crate::export::hash;
+use crate::extra::ExtraText;
 use crate::git::Checkout;
 use crate::tokens::count;
 use crate::{Error, Result, Store};
@@ -138,6 +139,17 @@ impl Item {
     }
 }
 
+/// What a delivery covers: the area, or only what a filter ([`Ask::extra`]) leaves of it. It
+/// stands in the file in place of the area; no key of an area has a space. With an empty area it
+/// only says that there was a filter.
+pub(super) fn coverage(area: &str, extra: &[ExtraText]) -> String {
+    if extra.is_empty() {
+        return area.into();
+    }
+    let texts: BTreeSet<String> = extra.iter().map(|x| format!("{}={}", x.name, x.text)).collect();
+    format!("{area} {}", serde_json::to_string(&texts).unwrap_or_default())
+}
+
 /// What a session has: confirmed deliveries, and claims that still hold.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Seen {
@@ -145,6 +157,7 @@ pub(super) struct Seen {
     /// Chunks that were left out of a delivery.
     offered: HashSet<(String, String, String)>,
     records: HashSet<(String, String)>,
+    /// As [`coverage`] writes them.
     areas: HashSet<String>,
 }
 
@@ -153,8 +166,19 @@ impl Seen {
         self.shown.contains(&i.id())
     }
 
-    pub fn covers(&self, area: &str) -> bool {
-        self.areas.contains(area)
+    /// Whether an ask with this filter gets nothing more of an area for its own sake.
+    pub fn covers(&self, area: &str, extra: &[ExtraText]) -> bool {
+        self.areas.contains(area) || !extra.is_empty() && self.areas.contains(&coverage(area, extra))
+    }
+
+    /// Whether a filter chose something that the session was given.
+    pub fn is_filtered(&self) -> bool {
+        self.areas.iter().any(|a| a.starts_with(' '))
+    }
+
+    /// Whether a chunk still comes for its own sake; `known` says that its area is covered.
+    pub fn leaves(&self, i: &Item, known: bool) -> bool {
+        !self.has_shown(i) && (!known || self.is_changed(i))
     }
 
     /// Whether the session was given or told of a record of this memory.
@@ -378,7 +402,8 @@ impl Store {
     /// The context a session does not have yet, for somebody who did not ask for it: the
     /// choice of [`Store::context_from`] without weak matches and without what `state` says
     /// the session was given. After the first delivery of an area only decisions that link to
-    /// the paths themselves and changed records come from it.
+    /// the paths themselves and changed records come from it. A delivery with [`Ask::extra`]
+    /// counts as one only for the same filter.
     ///
     /// `None` when there is nothing to say. Give the text, then call [`Deliveries::confirm`];
     /// when it cannot be given, [`Deliveries::release`].

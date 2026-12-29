@@ -5,12 +5,13 @@
 //! is counted over all of them, so a score means the same in each. A hit is a chunk, never a
 //! whole record (decision 15).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rusqlite::params;
 use serde::Serialize;
 
 use crate::chunk::ChunkKind;
+use crate::extra::{Chosen, ExtraText};
 use crate::lexicon::{is_stop, kin, russian, slips, sound, translate, translate_near};
 use crate::model::State;
 use crate::stems::{Stems, edits, is_cyrillic, plain, unmarked, words};
@@ -32,6 +33,11 @@ pub struct Query {
     /// Other texts that may match instead of `text` (a translation the caller has). A Russian
     /// text finds English records without one.
     pub also: Vec<String>,
+    /// Only records that have every one of these.
+    pub extra: Vec<ExtraText>,
+    /// Records that have any of these come first among the strong matches, and first among the
+    /// weak ones, whatever their scores. Nothing is left out for it.
+    pub prefer_extra: Vec<ExtraText>,
 }
 
 /// One record found: its best chunk's score, its number and its short part.
@@ -89,6 +95,30 @@ const KIN: f64 = 0.3;
 const KIN_OF: usize = 1;
 /// From this weight a word counts as found when a chunk is asked for every word.
 const COUNTS: f64 = 0.5;
+
+/// A match with a score under this is a weak one, and so is one this much weaker than the best,
+/// unless it has every word.
+const STRONG: f64 = 0.2;
+const NEAR_BEST: f64 = 0.6;
+
+/// The best score of a search, which says how strong its other matches are. Scores are turned
+/// here to be higher for better: over 1 with every word.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Best(f64);
+
+impl Best {
+    pub(crate) fn note(&mut self, x: f64) {
+        self.0 = self.0.max(if x > 1.0 { x - 1.0 } else { x });
+    }
+
+    pub(crate) fn is_near(self, x: f64) -> bool {
+        x >= NEAR_BEST * self.0
+    }
+
+    pub(crate) fn is_strong(self, x: f64) -> bool {
+        x > 1.0 || (x >= STRONG && self.is_near(x))
+    }
+}
 
 /// Chunks taken from the index to be ranked, at least.
 const CANDIDATES: usize = 600;
@@ -398,7 +428,19 @@ const HITS: &str = "SELECT f.key, f.n, r.kind, r.area, r.state, v.title, c.kind,
     JOIN chunks c ON c.version_id = v.id AND c.n = f.n \
     WHERE chunks_fts MATCH ?1 AND (?2 IS NULL OR r.kind = ?2) AND (r.state = 'active') = ?3 \
     AND (?4 IS NULL OR instr(?4, ',' || r.area || ',') > 0) \
+    AND (?6 IS NULL OR r.key IN (SELECT value FROM json_each(?6))) \
     ORDER BY bm25(chunks_fts, 0.0, 0.0, 3.0, 1.0, 1.0), f.key, f.n LIMIT ?5";
+
+/// The lists of keys to ask the index for, each with its own limit: the preferred records
+/// apart, so many others cannot crowd them out.
+fn lists(chosen: &Chosen) -> Vec<Option<String>> {
+    let json = |keys: &HashSet<String>| serde_json::to_string(keys).unwrap_or_default();
+    let mut out = vec![chosen.only.as_ref().map(json)];
+    if !chosen.preferred.is_empty() {
+        out.push(Some(json(&chosen.preferred)));
+    }
+    out
+}
 
 /// The words of a text as [`Word::written`] compares them.
 fn written_words(text: &str) -> Vec<String> {
@@ -415,7 +457,8 @@ impl Store {
     }
 
     /// The chunks in one state that any plan meets, each with its best score.
-    fn ranked(&self, plans: &[Plan], q: &Query, active: bool, take: usize) -> Result<Vec<Hit>> {
+    fn ranked(&self, plans: &[Plan], q: &Query, chosen: &Chosen, active: bool, take: usize) -> Result<Vec<Hit>> {
+        let lists = lists(chosen);
         let areas = (!q.areas.is_empty()).then(|| format!(",{},", q.areas.join(",")));
         let stems = Stems::new(self.ix.lang.as_deref());
         let mut shorts: HashMap<String, (Vec<String>, String)> = HashMap::new();
@@ -431,10 +474,19 @@ impl Store {
                 asks.push(whole.join(" AND "));
             }
             let mut seen = BTreeSet::new();
-            for ask in asks {
+            let mut all_read = false;
+            for (ask, (i, keys)) in asks.iter().flat_map(|a| lists.iter().enumerate().map(move |k| (a, k))) {
+                // The preferred ones were among the others when the index had no more to give.
+                if i > 0 && all_read {
+                    continue;
+                }
                 let mut st = self.conn.prepare_cached(HITS)?;
-                let mut rows = st.query(params![ask, q.kind, active, areas, take as i64])?;
+                let mut rows = st.query(params![ask, q.kind, active, areas, take as i64, keys])?;
+                let mut read = 0;
+                all_read = true;
                 while let Some(r) = rows.next()? {
+                    read += 1;
+                    all_read = read < take;
                     let key: String = r.get(0)?;
                     let n = r.get::<_, i64>(1)? as usize;
                     if !seen.insert((key.clone(), n)) {
@@ -489,7 +541,7 @@ impl Store {
     }
 
     /// The chunks that match a query, best first: active records before replaced ones, then by
-    /// score, then by key and chunk number.
+    /// score, then by key and chunk number. [`Query::prefer_extra`] comes before the score.
     pub fn search(&self, q: &Query) -> Result<Vec<Hit>> {
         Ok(search_many(&[(None, self)], q)?.into_iter().map(|(_, h)| h).collect())
     }
@@ -550,16 +602,28 @@ impl Store {
 
 /// Searches several stores (this memory and included ones, decision 27) as one memory: active
 /// records first, then by score, then by the order of the stores, the key and the chunk
-/// number. Keys of a named store come back as `name:KEY`; each hit carries the name.
+/// number. [`Query::prefer_extra`] comes before the score. Keys of a named store come back as
+/// `name:KEY`; each hit carries the name.
 pub fn search_many<'a>(stores: &[(Option<&'a str>, &Store)], q: &Query) -> Result<Vec<(Option<&'a str>, Hit)>> {
-    let limit = if q.limit == 0 { 8 } else { q.limit };
-    let per = if q.per_record == 0 { 2 } else { q.per_record };
     // Area filters name this memory's areas: an included memory is skipped then.
     let stores: Vec<(Option<&'a str>, &Store)> = stores
         .iter()
         .filter(|(name, _)| name.is_none() || q.areas.is_empty())
         .copied()
         .collect();
+    let chosen = stores.iter().map(|(_, s)| s.chosen(&q.extra, &q.prefer_extra));
+    search_chosen(&stores, &chosen.collect::<Result<Vec<_>>>()?, q)
+}
+
+/// [`search_many`] for a caller that has read the extra fields: `chosen` has one entry for each
+/// store and stands for [`Query::extra`] and [`Query::prefer_extra`], which are not read here.
+pub(crate) fn search_chosen<'a>(
+    stores: &[(Option<&'a str>, &Store)],
+    chosen: &[Chosen],
+    q: &Query,
+) -> Result<Vec<(Option<&'a str>, Hit)>> {
+    let limit = if q.limit == 0 { 8 } else { q.limit };
+    let per = if q.per_record == 0 { 2 } else { q.per_record };
     let bare: Vec<&Store> = stores.iter().map(|(_, s)| *s).collect();
     let mut plans = Vec::new();
     if !bare.is_empty() {
@@ -578,17 +642,25 @@ pub fn search_many<'a>(stores: &[(Option<&'a str>, &Store)], q: &Query) -> Resul
         .saturating_mul(per)
         .saturating_mul(4)
         .clamp(CANDIDATES, i64::MAX as usize);
+    let asked = chosen.iter().any(|c| !c.preferred.is_empty());
     for active in [true, false] {
         if (!active && !q.all) || out.len() >= limit {
             break;
         }
         let mut found: Vec<(usize, Hit)> = Vec::new();
         for (i, s) in bare.iter().enumerate() {
-            found.extend(s.ranked(&plans, q, active, take)?.into_iter().map(|h| (i, h)));
+            let hits = s.ranked(&plans, q, &chosen[i], active, take)?;
+            found.extend(hits.into_iter().map(|h| (i, h)));
         }
+        let mut best = Best::default();
+        found.iter().for_each(|(_, h)| best.note(-h.score));
+        // Without a preference the score alone decides.
+        let class =
+            |i: usize, h: &Hit| asked.then(|| (!best.is_strong(-h.score), !chosen[i].preferred.contains(&h.key)));
         found.sort_by(|(i, a), (k, b)| {
-            a.score
-                .total_cmp(&b.score)
+            class(*i, a)
+                .cmp(&class(*k, b))
+                .then_with(|| a.score.total_cmp(&b.score))
                 .then_with(|| (i, &a.key, a.n).cmp(&(k, &b.key, b.n)))
         });
         let mut shown: HashMap<(usize, String), usize> = HashMap::new();

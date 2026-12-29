@@ -18,6 +18,10 @@
 //!
 //! Lessons whose cue fits the work ([`Ask::lessons`]) compete in the same ranking and budget.
 //!
+//! [`Ask::extra`] says which records may compete; the mandatory sections and the other sides of
+//! conflicts are there without it. [`Ask::prefer_extra`] puts records before the others of their
+//! [`Tier`], so a weak match never comes before a strong one for it.
+//!
 //! A record is never shown without its open conflicts: the first piece of a record is
 //! charged together with a notice for each of them, and stays out when they do not fit
 //! together. The short parts of the other sides come last, in what is left of the budget;
@@ -28,22 +32,23 @@ mod session;
 
 use std::cell::{OnceCell, RefCell};
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rusqlite::params;
 use serde::Serialize;
 
 use crate::chunk::{Chunk, lead_heading};
 use crate::conflict::Conflict;
+use crate::extra::ExtraText;
 use crate::git::Checkout;
 use crate::model::{Area, LinkExpr, Record, State};
-use crate::search::{Hit, Query, search_many};
+use crate::search::{Best, Hit, Query, search_chosen};
 use crate::store::Filter;
 use crate::tokens::count;
 use crate::usage::{Counts, FEW_DELIVERIES};
 use crate::{Error, Result, Store};
 use same::essence;
-use session::{Item, Seen};
+use session::{Item, Seen, coverage};
 
 pub use session::{DeliveredItem, Deliveries, Delivery, Occasion, Scope};
 
@@ -81,6 +86,11 @@ pub struct Ask {
     /// The kinds of records that the query may bring in besides the specs and decisions of the
     /// areas and the decisions that link to the paths; empty: every kind.
     pub kinds: Vec<String>,
+    /// Only records that have every one of these compete. Mandatory rules come always.
+    pub extra: Vec<ExtraText>,
+    /// Records that have any of these get the places and the budget before others that are about
+    /// as close. The pieces chosen stand in their usual groups: specs, lessons, decisions, found.
+    pub prefer_extra: Vec<ExtraText>,
 }
 
 /// Why a piece is in the context.
@@ -363,6 +373,11 @@ fn request(ask: &Ask, areas: &[String], budget: usize, decisions: usize, folder:
     if let Some(q) = &ask.query {
         option("query", q);
     }
+    for (name, all) in [("extra", &ask.extra), ("prefer-extra", &ask.prefer_extra)] {
+        for x in all {
+            option(name, &format!("{}={}", x.name, x.text));
+        }
+    }
     if budget != DEFAULT_BUDGET {
         option("budget", &budget.to_string());
     }
@@ -491,6 +506,15 @@ impl Context {
         true
     }
 
+    /// How many decisions of this memory have a place.
+    fn decisions(&self) -> usize {
+        let own = self
+            .pieces
+            .iter()
+            .filter(|p| p.kind == "decision" && p.reason != Reason::Conflict && !p.key.contains(':'));
+        own.map(|p| p.key.as_str()).collect::<BTreeSet<_>>().len()
+    }
+
     /// The fewest tokens this selection can be shown with.
     fn least(&mut self) -> usize {
         self.listed = 0;
@@ -536,6 +560,8 @@ enum Tier {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Rank {
     tier: Tier,
+    /// Whether the record has a text of [`Ask::prefer_extra`].
+    preferred: Reverse<bool>,
     /// How well the query is met, in millionths.
     text: Reverse<i64>,
     /// The first path with a direct link, in the order of the ask.
@@ -552,7 +578,7 @@ struct Rank {
 }
 
 /// The fields of a [`Rank`] that say how close a chunk is.
-type Closeness = (Tier, Reverse<i64>, usize, usize);
+type Closeness = (Tier, Reverse<bool>, Reverse<i64>, usize, usize);
 
 fn millionths(score: f64) -> Reverse<i64> {
     Reverse((score * 1e6).round() as i64)
@@ -560,7 +586,7 @@ fn millionths(score: f64) -> Reverse<i64> {
 
 impl Rank {
     fn closeness(&self) -> Closeness {
-        (self.tier, self.text, self.path, self.area)
+        (self.tier, self.preferred, self.text, self.path, self.area)
     }
 
     fn as_close_as(&self, other: &Rank) -> bool {
@@ -568,15 +594,11 @@ impl Rank {
     }
 }
 
-/// A match with a score under this is a weak one, and so is one this much weaker than the best,
-/// unless it has every word.
-const STRONG: f64 = 0.2;
-const NEAR_BEST: f64 = 0.6;
 /// Under this, and not near the best, a chunk only shares a common word or a near meaning with
 /// the query: that says nothing about a chunk that is here for another reason.
 const CHANCE: f64 = 0.1;
-/// Chunks found for the query that compete besides those of the areas and their decisions,
-/// and the most of one record.
+/// Chunks found for the query that are taken besides those of the areas and their decisions, and
+/// the most of one record. No more of them are named when they are left out.
 const FOUND: usize = 12;
 const FOUND_OF_RECORD: usize = 2;
 /// Every match gets its score, not only the ones that are shown.
@@ -587,13 +609,13 @@ const EVERY_MATCH: usize = 1000;
 struct Matches {
     /// The score of [`crate::search`], turned to be higher for better: over 1 with every word.
     by_address: HashMap<(String, usize), f64>,
-    best: f64,
+    best: Best,
 }
 
 impl Matches {
     fn note(&mut self, h: &Hit) {
         let x = -h.score;
-        self.best = self.best.max(if x > 1.0 { x - 1.0 } else { x });
+        self.best.note(x);
         self.by_address.insert((h.key.clone(), h.n), x);
     }
 
@@ -604,8 +626,7 @@ impl Matches {
     /// The score, and whether the match is a strong one; nothing for a match by chance.
     fn of(&self, key: &str, n: usize) -> Option<(f64, bool)> {
         let x = *self.by_address.get(&(key.to_string(), n))?;
-        let near_best = x >= NEAR_BEST * self.best;
-        (x >= CHANCE || near_best).then_some((x, x > 1.0 || (x >= STRONG && near_best)))
+        (x >= CHANCE || self.best.is_near(x)).then_some((x, self.best.is_strong(x)))
     }
 }
 
@@ -633,6 +654,33 @@ struct Candidate {
     few: Option<usize>,
 }
 
+impl Candidate {
+    /// The record of a chunk that takes one of the places of [`FOUND`].
+    fn found(&self) -> Option<&str> {
+        let p = &self.forms[0].piece;
+        (p.reason == Reason::Found).then_some(&p.key)
+    }
+}
+
+/// The places of [`FOUND`] that are taken, by record.
+#[derive(Default)]
+struct FoundPlaces<'a>(HashMap<&'a str, usize>);
+
+impl<'a> FoundPlaces<'a> {
+    fn has_place(&self, record: &str) -> bool {
+        self.0.values().sum::<usize>() < FOUND && self.0.get(record).is_none_or(|n| *n < FOUND_OF_RECORD)
+    }
+
+    /// Takes a place, if there is one.
+    fn take(&mut self, record: &'a str) -> bool {
+        let has_place = self.has_place(record);
+        if has_place {
+            *self.0.entry(record).or_default() += 1;
+        }
+        has_place
+    }
+}
+
 /// Where a piece stands in the text: its group, its record there and its number.
 type Place = (Reason, usize, usize);
 
@@ -644,6 +692,8 @@ struct Selection {
     mandatory: Vec<Piece>,
     /// The closest first.
     candidates: Vec<Candidate>,
+    /// Whether a candidate is named when it is left out: of what the query found only the closest.
+    named: Vec<bool>,
     /// The first candidate of each record.
     first: HashMap<String, usize>,
     /// The open conflicts by the key of each side.
@@ -768,7 +818,9 @@ impl Selection {
 
     /// The fewest tokens that say what is left out: the number and the command, or every line
     /// when there are few. `next` is taken too.
-    fn least_note(&self, left: usize, taken: &[bool], next: Option<usize>) -> usize {
+    fn least_note(&self, taken: &[bool], next: Option<usize>) -> usize {
+        let others = (0..taken.len()).filter(|i| self.named[*i] && !taken[*i] && Some(*i) != next);
+        let left = others.clone().count();
         if left == 0 {
             return 0;
         }
@@ -777,7 +829,6 @@ impl Selection {
         if heading + left * LEAST_LINE >= short {
             return short;
         }
-        let others = (0..taken.len()).filter(|i| !taken[*i] && Some(*i) != next);
         let lines = others.map(|i| self.count(&render_omission(&omission(&self.candidates[i], LeftOut::Budget))));
         short.min(heading + lines.sum::<usize>())
     }
@@ -811,7 +862,7 @@ impl Selection {
         let mut omissions = Vec::new();
         for (i, c) in self.candidates.iter().enumerate() {
             let p = &c.forms[0].piece;
-            if taken.contains(&i) || sides.iter().any(|s| (&s.key, s.n) == (&p.key, p.n)) {
+            if !self.named[i] || taken.contains(&i) || sides.iter().any(|s| (&s.key, s.n) == (&p.key, p.n)) {
                 continue;
             }
             let no_place = |x: Places, there: &BTreeSet<&str>| {
@@ -911,7 +962,7 @@ struct Fresh {
     shown: Vec<Item>,
     /// Chunks that matched and are only named, or not even that.
     offered: Vec<Item>,
-    /// The areas a later event need not bring again.
+    /// The areas a later event need not bring again, as [`coverage`] writes them.
     covered: Vec<String>,
 }
 
@@ -923,6 +974,8 @@ struct Sieve<'a> {
     items: HashMap<String, Item>,
     /// The areas of the ask, as [`Rank::area`] counts them.
     areas: &'a [String],
+    /// The filter of the ask.
+    extra: &'a [ExtraText],
 }
 
 impl Sieve<'_> {
@@ -941,7 +994,10 @@ impl Sieve<'_> {
         }
         // A lesson is here for the work, not for its area.
         let linked = c.rank.tier == Tier::Lesson || c.rank.path != usize::MAX && p.n == 1;
-        let known = self.areas.get(c.rank.area).is_some_and(|a| self.seen.covers(a));
+        let known = self
+            .areas
+            .get(c.rank.area)
+            .is_some_and(|a| self.seen.covers(a, self.extra));
         !known || linked || self.items.get(&own).is_some_and(|i| self.seen.is_changed(i))
     }
 }
@@ -960,6 +1016,7 @@ struct Walk<'a> {
     taken: Vec<bool>,
     decisions: BTreeSet<&'a str>,
     lessons: BTreeSet<&'a str>,
+    found: FoundPlaces<'a>,
 }
 
 /// A candidate that fits: its form, the tokens of its new notices and the sum with it.
@@ -995,6 +1052,7 @@ impl<'a> Walk<'a> {
             taken: vec![false; of.candidates.len()],
             decisions: BTreeSet::new(),
             lessons: BTreeSet::new(),
+            found: FoundPlaces::default(),
         }
     }
 
@@ -1012,6 +1070,9 @@ impl<'a> Walk<'a> {
         'a: 'b,
     {
         let (of, budget): (&'b Selection, usize) = (self.of, self.budget);
+        if c.found().is_some_and(|record| !self.found.has_place(record)) {
+            return None;
+        }
         for (k, f) in c.forms.iter().enumerate() {
             let p = &f.piece;
             let no_place = f.places.is_some_and(|x| {
@@ -1052,8 +1113,7 @@ impl<'a> Walk<'a> {
                 sum += tokens + if h.is_empty() { 0 } else { of.count(&h) };
                 before = Some(*p);
             }
-            let left = of.candidates.len() - self.picks.len() - usize::from(at.is_some());
-            let whole = sum + of.least_note(left, &self.taken, at);
+            let whole = sum + of.least_note(&self.taken, at);
             if whole <= budget {
                 return Some(fit(sum));
             }
@@ -1074,6 +1134,9 @@ impl<'a> Walk<'a> {
         self.fixed += fit.warn;
         self.used = fit.sum;
         self.noticed.extend(fit.new);
+        if let Some(record) = of.candidates[i].found() {
+            self.found.take(record);
+        }
         match f.places {
             Some(Places::Decisions) => self.decisions.insert(&f.piece.key),
             Some(Places::Lessons) => self.lessons.insert(&f.piece.key),
@@ -1325,26 +1388,171 @@ impl Store {
         if areas.is_empty() && decisions.is_empty() && lessons.is_empty() && ask.query.is_none() {
             return Ok(None);
         }
+        // Only these records compete, before any place is given.
+        let mut stores: Vec<(Option<&str>, &Store)> = vec![(None, self)];
+        if ask.query.is_some() {
+            stores.extend(others.iter().map(|(n, s)| (Some(*n), *s)));
+        }
+        let chosen = stores.iter().map(|(_, s)| s.chosen(&ask.extra, &ask.prefer_extra));
+        let chosen = chosen.collect::<Result<Vec<_>>>()?;
+        let competes = |key: &str| chosen[0].has(key);
+        decisions.retain(|(r, _)| competes(&r.key));
+        lessons.retain(|(r, _)| competes(&r.key));
 
         let mut open = BTreeMap::new();
         self.open_notices(None, &mut open)?;
-        let mut stores: Vec<(Option<&str>, &Store)> = vec![(None, self)];
+        let mut preferred: HashSet<String> = HashSet::new();
+        for ((name, _), c) in stores.iter().zip(&chosen) {
+            preferred.extend(c.preferred.iter().map(|k| match name {
+                Some(name) => format!("{name}:{k}"),
+                None => k.clone(),
+            }));
+        }
         let mut hits: Vec<(Option<&str>, Hit)> = Vec::new();
         if let Some(q) = &ask.query {
             for (name, s) in others {
                 s.open_notices(Some(name), &mut open)?;
             }
-            stores.extend(others.iter().map(|(n, s)| (Some(*n), *s)));
             let q = Query {
                 text: q.clone(),
-                limit: EVERY_MATCH,
+                // Many preferred ones do not hide a closer chunk that the tiers find below.
+                limit: if preferred.is_empty() { EVERY_MATCH } else { usize::MAX },
                 per_record: EVERY_MATCH,
                 ..Query::default()
             };
-            hits = search_many(&stores, &q)?;
+            hits = search_chosen(&stores, &chosen, &q)?;
         }
+        let prefers = hits.iter().any(|(_, h)| preferred.contains(&h.key));
+        if !prefers {
+            hits.truncate(EVERY_MATCH);
+        }
+        // What a filter gave the session may hide what it left out: here only what is new there
+        // takes a place.
+        let filtered = seen.filter(|s| !ask.extra.is_empty() || s.is_filtered());
         let mut matches = Matches::default();
         hits.iter().for_each(|(_, h)| matches.note(h));
+        let area_at = |a: Option<&str>| areas.iter().position(|x| Some(x.as_str()) == a);
+        let known = |name: Option<&str>, key: &str| {
+            let store = stores.iter().find(|(n, _)| *n == name).map(|(_, s)| *s);
+            store.is_some_and(|s| s.has_record(key).unwrap_or(false))
+        };
+        let item = |p: &Piece| -> Result<Item> {
+            let (source, record) = match p.key.split_once(':') {
+                Some((name, bare)) => (name, bare),
+                None => ("", p.key.as_str()),
+            };
+            let store = others.iter().find(|(n, _)| *n == source).map_or(self, |(_, s)| *s);
+            let notices = open.get(&p.key).into_iter().flatten().map(render_notice).collect();
+            Ok(Item::new(source, record, store.version_of(record)?, p, notices))
+        };
+
+        let rank = |tier: Tier, text: f64, path: Option<usize>, area: Option<usize>, number: i64, key: &str, n| Rank {
+            tier,
+            preferred: Reverse(preferred.contains(key)),
+            text: millionths(text),
+            path: path.unwrap_or(usize::MAX),
+            area: area.unwrap_or(usize::MAX),
+            helped: Reverse(helped(key)),
+            number: Reverse(number),
+            key: key.into(),
+            n,
+        };
+        let mut candidates: Vec<Candidate> = Vec::new();
+
+        // The specs of the areas; of the areas above an explicit one only the mandatory rules.
+        let mut above: Vec<String> = Vec::new();
+        let mut next: Vec<&String> = areas.iter().collect();
+        while let Some(a) = next.pop() {
+            let parent = all_areas.iter().find(|x| x.key == *a).and_then(|x| x.parent.as_ref());
+            if let Some(p) = parent.filter(|p| !areas.contains(p) && !above.contains(p)) {
+                above.push(p.clone());
+                next.push(p);
+            }
+        }
+        let mut specs: Vec<String> = Vec::new();
+        // The area of each record that is here for its area.
+        let mut area_of: HashMap<String, String> = HashMap::new();
+        let mut mandatory: Vec<Piece> = Vec::new();
+        for a in areas.iter().chain(&above) {
+            for spec in self.records(&Filter {
+                kind: Some("spec".into()),
+                area: Some(a.clone()),
+                ..Filter::default()
+            })? {
+                let lead = Some(&spec)
+                    .filter(|s| s.short.is_empty())
+                    .and_then(|s| lead_heading(&s.body));
+                for c in self.chunks(&spec.key)? {
+                    let mut p = piece(Reason::Spec, &spec.kind, &spec.key, &spec.title, c);
+                    if p.heading.is_none() && p.n == 1 && is_mandatory(lead.as_deref()) {
+                        p.heading.clone_from(&lead);
+                    }
+                    if is_mandatory(p.heading.as_deref()) {
+                        p.mandatory = true;
+                        mandatory.push(p);
+                        continue;
+                    }
+                    if !competes(&p.key) {
+                        continue;
+                    }
+                    let Some(at) = area_at(Some(a)) else { continue };
+                    let (tier, text) = match matches.of(&p.key, p.n) {
+                        Some((x, true)) => (Tier::Joint, x),
+                        Some((x, false)) => (Tier::WeakJoint, x),
+                        None => (Tier::Spec, 0.0),
+                    };
+                    candidates.push(Candidate {
+                        rank: rank(tier, text, None, Some(at), 0, &p.key, p.n),
+                        forms: vec![Form { piece: p, places: None }],
+                        // The area's spec has its place always.
+                        few: None,
+                    });
+                }
+                area_of.insert(spec.key.clone(), a.clone());
+                specs.push(spec.key);
+            }
+        }
+
+        let found_piece = |h: &Hit| {
+            let c = Chunk {
+                n: h.n,
+                kind: h.chunk,
+                heading: h.heading.clone(),
+                text: h.text.clone(),
+                tokens: h.tokens,
+            };
+            piece(Reason::Found, &h.kind, &h.key, &h.title, c)
+        };
+        let of_kinds = |h: &Hit| ask.kinds.is_empty() || ask.kinds.contains(&h.kind);
+        // What the session has from the specs here: [`join_same`] makes one of such a text and
+        // the same one of a decision, and the [`Sieve`] drops both.
+        let said = |p: &Piece| essence(&p.text, &|key| known(None, key));
+        let mut told: HashSet<String> = HashSet::new();
+        if let Some(seen) = filtered {
+            let of_areas = mandatory.iter().chain(candidates.iter().map(|c| &c.forms[0].piece));
+            let own = hits.iter().filter(|(name, h)| name.is_none() && h.kind == "spec");
+            let found = own.filter(|(_, h)| of_kinds(h)).map(|(_, h)| found_piece(h));
+            for p in of_areas.cloned().chain(found) {
+                if seen.has_shown(&item(&p)?) {
+                    told.insert(said(&p));
+                }
+            }
+        }
+        // Whether a chunk of a decision takes a place; `area` is the one it is here for.
+        let takes_place = |key: &str, n: usize, area: Option<&str>| -> Result<bool> {
+            let Some(seen) = filtered else { return Ok(true) };
+            let is_known = area.is_some_and(|a| areas.iter().any(|x| x == a) && seen.covers(a, &ask.extra));
+            if is_known && !seen.has_met(key) {
+                return Ok(false);
+            }
+            let r = self.record(key)?;
+            let Some(c) = self.chunks(key)?.into_iter().find(|c| c.n == n) else {
+                return Ok(false);
+            };
+            let p = piece(Reason::Decision, &r.kind, key, &r.title, c);
+            let is_told = p.heading.is_none() && told.contains(&said(&p));
+            Ok(!is_told && seen.leaves(&item(&p)?, is_known))
+        };
 
         // Then those found for the query in the areas, then the newest of the areas, while
         // there are places.
@@ -1358,50 +1566,45 @@ impl Store {
             .filter(|(name, h)| name.is_none() && h.kind == "decision" && wanted(h));
         let mut by_query: Vec<&str> = Vec::new();
         for (_, h) in own {
-            if by_query.len() < max_decisions && !by_query.contains(&h.key.as_str()) {
+            if by_query.len() < max_decisions
+                && !by_query.contains(&h.key.as_str())
+                && takes_place(&h.key, h.n, h.area.as_deref())?
+            {
                 by_query.push(&h.key);
             }
         }
         let enough = max_decisions + decisions.len() + by_query.len();
-        let area_at = |a: Option<&str>| areas.iter().position(|x| Some(x.as_str()) == a);
-        let mut newest = self.newest_decisions(&areas, counts.as_ref().map_or(enough, |_| usize::MAX))?;
+        // Where not the age alone chooses among them, all are read.
+        let all = counts.is_some() || filtered.is_some() || !chosen[0].preferred.is_empty();
+        let most = if all { usize::MAX } else { enough };
+        let mut newest = self.newest_decisions(&areas, chosen[0].only.as_ref(), most)?;
         if counts.is_some() {
             // The closer area first, as in [`Rank`]; in one area what helped more, then the newest.
             newest.sort_by_cached_key(|(k, a)| (area_at(Some(a)), Reverse(helped(k))));
         }
-        let found = by_query.len();
-        for (i, key) in by_query
-            .into_iter()
-            .chain(newest.iter().map(|(k, _)| k.as_str()))
-            .enumerate()
-        {
-            let there = decisions.iter().any(|(c, _)| c.key == key);
-            if !there && (i < found || decisions.len() < max_decisions) {
+        newest.sort_by_key(|(k, _)| !preferred.contains(k));
+        // Whether the preference says something about what competes here.
+        let prefers = prefers
+            || decisions.iter().any(|(r, _)| preferred.contains(&r.key))
+            || newest.first().is_some_and(|(k, _)| preferred.contains(k));
+        let mut places = 0;
+        for (r, _) in &decisions {
+            places += usize::from(takes_place(&r.key, 1, None)?);
+        }
+        let by_query = by_query.into_iter().map(|k| (k, None));
+        for (key, area) in by_query.chain(newest.iter().map(|(k, a)| (k.as_str(), Some(a.as_str())))) {
+            // Those of the query have their places already.
+            let has_place = area.is_none() || places < max_decisions && takes_place(key, 1, area)?;
+            if has_place && !decisions.iter().any(|(c, _)| c.key == key) {
                 decisions.push((self.record(key)?, None));
+                places += 1;
             }
         }
-        // Those that few runs got and that are not among these, for the kept place: the fewest
-        // deliveries first, then the first key. In an area the session has, a new one is no news.
-        let mut spare: Vec<(usize, &str, usize)> = newest
-            .iter()
-            .filter(|(k, a)| {
-                !decisions.iter().any(|(c, _)| c.key == *k) && seen.is_none_or(|s| !s.covers(a) || s.has_met(k))
-            })
-            .filter_map(|(k, a)| Some((few(k)?, k.as_str(), area_at(Some(a))?)))
-            .collect();
-        spare.sort_unstable();
-
-        let rank = |tier: Tier, text: f64, path: Option<usize>, area: Option<usize>, number: i64, key: &str, n| Rank {
-            tier,
-            text: millionths(text),
-            path: path.unwrap_or(usize::MAX),
-            area: area.unwrap_or(usize::MAX),
-            helped: Reverse(helped(key)),
-            number: Reverse(number),
-            key: key.into(),
-            n,
-        };
-        let mut candidates: Vec<Candidate> = Vec::new();
+        // The others, in their order. In an area the session has, a new one is no news.
+        let mut rest: Vec<(&str, &str)> = newest.iter().map(|(k, a)| (k.as_str(), a.as_str())).collect();
+        rest.retain(|(k, a)| {
+            !decisions.iter().any(|(c, _)| c.key == *k) && seen.is_none_or(|s| !s.covers(a, &ask.extra) || s.has_met(k))
+        });
 
         // Of a lesson its short part, what to do: the title says when.
         for (r, matched) in &lessons {
@@ -1424,57 +1627,6 @@ impl Store {
                 }],
                 few: few(&r.key),
             });
-        }
-
-        // The specs of the areas; of the areas above an explicit one only the mandatory rules.
-        let mut above: Vec<String> = Vec::new();
-        let mut next: Vec<&String> = areas.iter().collect();
-        while let Some(a) = next.pop() {
-            let parent = all_areas.iter().find(|x| x.key == *a).and_then(|x| x.parent.as_ref());
-            if let Some(p) = parent.filter(|p| !areas.contains(p) && !above.contains(p)) {
-                above.push(p.clone());
-                next.push(p);
-            }
-        }
-        let mut specs: Vec<String> = Vec::new();
-        // The area of each record that is here for its area.
-        let mut area_of: HashMap<String, String> = HashMap::new();
-        let mut mandatory: Vec<Piece> = Vec::new();
-        for a in areas.iter().chain(&above) {
-            for spec in self.records(&Filter {
-                kind: Some("spec".into()),
-                area: Some(a.clone()),
-                all: false,
-            })? {
-                let lead = Some(&spec)
-                    .filter(|s| s.short.is_empty())
-                    .and_then(|s| lead_heading(&s.body));
-                for c in self.chunks(&spec.key)? {
-                    let mut p = piece(Reason::Spec, &spec.kind, &spec.key, &spec.title, c);
-                    if p.heading.is_none() && p.n == 1 && is_mandatory(lead.as_deref()) {
-                        p.heading.clone_from(&lead);
-                    }
-                    if is_mandatory(p.heading.as_deref()) {
-                        p.mandatory = true;
-                        mandatory.push(p);
-                        continue;
-                    }
-                    let Some(at) = area_at(Some(a)) else { continue };
-                    let (tier, text) = match matches.of(&p.key, p.n) {
-                        Some((x, true)) => (Tier::Joint, x),
-                        Some((x, false)) => (Tier::WeakJoint, x),
-                        None => (Tier::Spec, 0.0),
-                    };
-                    candidates.push(Candidate {
-                        rank: rank(tier, text, None, Some(at), 0, &p.key, p.n),
-                        forms: vec![Form { piece: p, places: None }],
-                        // The area's spec has its place always.
-                        few: None,
-                    });
-                }
-                area_of.insert(spec.key.clone(), a.clone());
-                specs.push(spec.key);
-            }
         }
 
         let of_decision = |r: &Record, path: Option<usize>| -> Result<Vec<Candidate>> {
@@ -1515,18 +1667,18 @@ impl Store {
             candidates.extend(of_decision(r, *path)?);
         }
 
-        // Chunks found for the query, of any kind and memory, that are not there yet.
-        let mut of_record: HashMap<&str, usize> = HashMap::new();
-        let mut places = 0;
+        // Chunks found for the query, of any kind and memory, that are not there yet. The first
+        // ones have the places. Not so when a preference or a filter may put there what cannot be
+        // taken: then all compete, and the places are for those that are taken.
+        let all_compete = prefers || filtered.is_some();
+        let mut places = FoundPlaces::default();
         for (name, h) in &hits {
-            if !ask.kinds.is_empty() && !ask.kinds.contains(&h.kind) {
+            if !of_kinds(h) {
                 continue;
             }
-            let n = of_record.entry(h.key.as_str()).or_default();
-            if places == FOUND || *n == FOUND_OF_RECORD {
+            if !all_compete && !places.take(&h.key) {
                 continue;
             }
-            (*n, places) = (*n + 1, places + 1);
             let own = name.is_none();
             if own && (specs.contains(&h.key) && area_at(h.area.as_deref()).is_some())
                 || own && decisions.iter().any(|(r, _)| r.key == h.key)
@@ -1546,38 +1698,19 @@ impl Store {
                 (Some((x, false)), None) => (Tier::WeakText, x),
                 (None, _) => (Tier::Chance, matches.score(&h.key, h.n)),
             };
-            let c = Chunk {
-                n: h.n,
-                kind: h.chunk,
-                heading: h.heading.clone(),
-                text: h.text.clone(),
-                tokens: h.tokens,
-            };
             candidates.push(Candidate {
                 rank: rank(tier, text, None, area, 0, &h.key, h.n),
                 forms: vec![Form {
-                    piece: piece(Reason::Found, &h.kind, &h.key, &h.title, c),
+                    piece: found_piece(h),
                     places: (own && h.kind == "decision").then_some(Places::Decisions),
                 }],
                 few: few(&h.key).filter(|_| own && h.kind != "spec"),
             });
         }
 
-        let known = |name: Option<&str>, key: &str| {
-            let store = stores.iter().find(|(n, _)| *n == name).map(|(_, s)| *s);
-            store.is_some_and(|s| s.has_record(key).unwrap_or(false))
-        };
-        let item = |p: &Piece| -> Result<Item> {
-            let (source, record) = match p.key.split_once(':') {
-                Some((name, bare)) => (name, bare),
-                None => ("", p.key.as_str()),
-            };
-            let store = others.iter().find(|(n, _)| *n == source).map_or(self, |(_, s)| *s);
-            let notices = open.get(&p.key).into_iter().flatten().map(render_notice).collect();
-            Ok(Item::new(source, record, store.version_of(record)?, p, notices))
-        };
-        // The selection of these candidates, with what the session leaves of them.
-        let arrange = |mut candidates: Vec<Candidate>| -> Result<(Selection, Option<Sieve>)> {
+        // The selection of these candidates, with what the session leaves of them. The `unnamed`
+        // decisions are not named when they are left out.
+        let arrange = |mut candidates: Vec<Candidate>, unnamed: &HashSet<&str>| -> Result<(Selection, Option<Sieve>)> {
             let mut mandatory = mandatory.clone();
             candidates.sort_by(|a, b| a.rank.cmp(&b.rank));
             let mut items: HashMap<String, Item> = HashMap::new();
@@ -1591,6 +1724,7 @@ impl Store {
                 seen,
                 items,
                 areas: &areas,
+                extra: &ask.extra,
             });
             if let Some(s) = &sieve {
                 mandatory.retain(|p| !s.is_shown(&address(p)));
@@ -1605,7 +1739,13 @@ impl Store {
                     first.entry(f.piece.key.clone()).or_insert(i);
                 }
             }
+            let mut places = FoundPlaces::default();
+            let named = candidates.iter().map(|c| match c.found() {
+                Some(record) => places.take(record),
+                None => !unnamed.contains(c.forms[0].piece.key.as_str()),
+            });
             let selection = Selection {
+                named: named.collect(),
                 lines: candidates
                     .iter()
                     .map(|c| c.forms.iter().map(|_| OnceCell::new()).collect())
@@ -1645,11 +1785,40 @@ impl Store {
             }
         };
 
-        // The kept place may go to one of the spare ones: the first that is really there when it
-        // competes with the others. The rest of them are not even named.
-        let (selection, mut sieve) = arrange(candidates.clone())?;
-        let empty = seen.is_some() && selection.mandatory.is_empty() && selection.candidates.is_empty();
-        let mut context = if empty { None } else { Some(selection.run(&side)?) };
+        // Whether a decision fits is known only when the choice is made. With a preference the
+        // places that are left then go to the next of the rest, to more of them each time.
+        let mut unnamed: HashSet<&str> = HashSet::new();
+        let mut more = 0;
+        let (selection, mut sieve, mut context) = loop {
+            let (selection, sieve) = arrange(candidates.clone(), &unnamed)?;
+            let empty = seen.is_some() && selection.mandatory.is_empty() && selection.candidates.is_empty();
+            let context = if empty { None } else { Some(selection.run(&side)?) };
+            let taken = context.as_ref().map_or(0, Context::decisions);
+            if !prefers || taken >= max_decisions || rest.is_empty() {
+                break (selection, sieve, context);
+            }
+            more = (2 * more).max(max_decisions - taken).min(rest.len());
+            let named = selection.candidates.iter().zip(&selection.named).filter(|(_, n)| **n);
+            let named: HashSet<&str> = named.map(|(c, _)| c.forms[0].piece.key.as_str()).collect();
+            // What the query found of them comes as the decisions that they are.
+            let next: HashSet<&str> = rest[..more].iter().map(|(k, _)| *k).collect();
+            candidates.retain(|c| !next.contains(c.forms[0].piece.key.as_str()));
+            for (key, area) in rest.drain(..more) {
+                candidates.extend(of_decision(&self.record(key)?, None)?);
+                area_of.insert(key.into(), area.into());
+                if !named.contains(key) {
+                    unnamed.insert(key);
+                }
+            }
+        };
+        // Those that few runs got and that do not compete yet, for the kept place: the fewest
+        // deliveries first, then the first key.
+        let spare = rest.into_iter();
+        let spare = spare.filter_map(|(k, a)| Some((few(k)?, k, area_at(Some(a))?)));
+        let mut spare: Vec<(usize, &str, usize)> = spare.collect();
+        spare.sort_unstable();
+        // It may go to one of these: the first that is really there when it competes with the
+        // others. The rest of them are not even named.
         if !spare.is_empty() {
             let newcomer = selection.newcomer();
             // How close the closest chunk of a record is, known before the record is read.
@@ -1669,7 +1838,8 @@ impl Store {
                     break;
                 }
                 let (tier, text) = found.get(key).copied().unwrap_or((Tier::Newest, millionths(0.0)));
-                if last_place.is_some_and(|l| l < (tier, text, usize::MAX, area)) {
+                let first = Reverse(preferred.contains(key));
+                if last_place.is_some_and(|l| l < (tier, first, text, usize::MAX, area)) {
                     continue;
                 }
                 let r = self.record(key)?;
@@ -1688,7 +1858,7 @@ impl Store {
                 }
                 // What the query found of it comes as the decision that it is.
                 let others = candidates.iter().filter(|c| c.forms[0].piece.key != key);
-                let (with, its_sieve) = arrange(others.cloned().chain(own).collect())?;
+                let (with, its_sieve) = arrange(others.cloned().chain(own).collect(), &unnamed)?;
                 let tried = match with.run(&side) {
                     Err(Error::Budget { .. }) => continue,
                     other => other?,
@@ -1727,8 +1897,12 @@ impl Store {
         fresh.covered = areas
             .iter()
             .filter(|a| fresh.shown.iter().any(|i| of(i, a)) || !left.iter().any(|i| of(i, a)))
-            .cloned()
+            .map(|a| coverage(a, &ask.extra))
             .collect();
+        if !ask.extra.is_empty() {
+            // Of no area: a later ask has to know that there was a filter.
+            fresh.covered.push(coverage("", &ask.extra));
+        }
         Ok(Some(fresh))
     }
 
@@ -1774,16 +1948,24 @@ impl Store {
         Ok(st.exists([key])?)
     }
 
-    /// The keys of the newest active decisions of some areas, each with its area.
-    fn newest_decisions(&self, areas: &[String], limit: usize) -> Result<Vec<(String, String)>> {
+    /// The keys of the newest active decisions of some areas, each with its area. With `only`,
+    /// no others.
+    fn newest_decisions(
+        &self,
+        areas: &[String],
+        only: Option<&HashSet<String>>,
+        limit: usize,
+    ) -> Result<Vec<(String, String)>> {
         let mut st = self.conn.prepare_cached(
             "SELECT key, area FROM records r WHERE area IN (SELECT value FROM json_each(?1)) AND kind = 'decision' \
              AND state = 'active' AND EXISTS (SELECT 1 FROM versions WHERE record_id = r.id AND carrier IS NULL) \
+             AND (?3 IS NULL OR key IN (SELECT value FROM json_each(?3))) \
              ORDER BY number DESC, key DESC LIMIT ?2",
         )?;
+        let only = only.map(|keys| serde_json::to_string(keys).unwrap_or_default());
         let areas = serde_json::to_string(areas).unwrap_or_default();
         let limit = i64::try_from(limit).unwrap_or(-1);
-        let rows = st.query_map(params![areas, limit], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let rows = st.query_map(params![areas, limit, only], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 }

@@ -8,6 +8,8 @@
 //! [`Store::search`], [`Store::search_records`] and [`search_many`] rank in one way. A Russian
 //! query finds English records by word lists that come with the library, with no model and no
 //! network; [`Query::also`] takes a translation the caller has. [`search_eval`] measures them.
+//! An [`ExtraText`] limits a list, a search or a context to records with a text in one of their
+//! extra fields, or puts these records first among equally strong matches.
 //!
 //! [`Store::context_in`] chooses what an agent reads before work inside a strict token budget, or
 //! ends with [`Error::Budget`]; what it leaves out is in [`Context::omissions`].
@@ -53,6 +55,7 @@ mod diagnostics;
 mod document_import;
 mod error;
 mod export;
+mod extra;
 mod git;
 mod gitdir;
 mod head;
@@ -109,6 +112,7 @@ pub use error::{Error, Result};
 pub use export::{
     File, Finding, Loaded, Severity, adopt, area_path, check, check_in, hash, parse, read_files, record_path,
 };
+pub use extra::ExtraText;
 pub use git::{Changes, Checkout, Commit, Git, GitSetup, blob_id, set_up_git};
 pub use head::{read_area, read_record, write_area, write_record};
 pub use history::{Drift, LinkState, RenameStep, Stale, StaleLink, Step, history, stale};

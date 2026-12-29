@@ -13,6 +13,7 @@ use crate::config::Config;
 use crate::conflict::{CONFLICT, Conflict, ConflictView};
 use crate::defrag::cited_numbers;
 use crate::export::record_path;
+use crate::extra::ExtraText;
 use crate::git::Git;
 use crate::history::{Step, history};
 use crate::model::{Area, Record, State};
@@ -65,6 +66,10 @@ pub struct Selection {
     /// with [`Memories::Every`].
     pub areas: Vec<String>,
     pub states: States,
+    /// Only records that have every one of these.
+    pub extra: Vec<ExtraText>,
+    /// For a search: [`Query::prefer_extra`].
+    pub prefer_extra: Vec<ExtraText>,
 }
 
 /// An area with its memory.
@@ -261,6 +266,7 @@ impl Reader {
                 kind: s.kind.clone(),
                 area: None,
                 all: s.states.all(),
+                extra: s.extra.clone(),
             })?;
             out.extend(
                 records
@@ -299,6 +305,8 @@ impl Reader {
             } else {
                 limit
             },
+            extra: s.extra.clone(),
+            prefer_extra: s.prefer_extra.clone(),
             ..Query::default()
         };
         let hits = search_many(&stores, &q)?;

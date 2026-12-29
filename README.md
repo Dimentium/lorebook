@@ -170,6 +170,28 @@ lb edit d-0001 --base <version> --extra ticket=SHOP-14 --extra tag=   # changes 
 
 A name is ASCII letters, digits, `-` and `_`. The names lb uses itself (`title`, `why`, `cue_…`, `import_…`) are refused.
 
+The same fields choose records, or put them first:
+
+```sh
+lb list --extra ticket=SHOP-12                                   # only records with this field
+lb search "held seat" --extra tag=seats --extra tag=payment      # only records with both
+lb context src/booking/hold.toml --prefer-extra ticket=SHOP-12   # these first, the others after them
+```
+
+- **A match** is the whole text of the field, to the letter, or one element of its list. A record without the field does not
+  match. Fields that lb wrote can be asked for too, such as `cue_role=fix`. An empty text is refused.
+- **`--extra`** (`lb list`, `lb search`, `lb context`) leaves out every other record, before `--limit`, `--decisions` and
+  `--budget` count. Repeat it: every one has to hold. In `lb context` it chooses among what competes for the budget: the
+  mandatory rules and the other sides of open conflicts are there all the same.
+- **`--prefer-extra`** (`lb search`, `lb context`) leaves nothing out by itself. Repeat it: any one is enough.
+  - In a search it changes the order of the hits: these records come first among the strong matches, and first among the
+    weak ones. A strong match has every word of the query or is not much weaker than the best. Active records still come
+    before replaced ones.
+  - In a context it changes what is chosen: in each step of the order above these records get the places and the budget
+    first. One that does not fit gives its place to another. The text keeps its sections: specs, decisions, then what the
+    query found. So a preferred record may stand below another one.
+- Both hold for included memories where the command reads them. `lb search --pending` takes them too.
+
 ## Links to code
 
 A record has refs and an area has paths: files, folders and masks, relative to the folder of `lorebook.toml`.

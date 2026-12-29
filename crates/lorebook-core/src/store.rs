@@ -11,6 +11,7 @@ use crate::chunk::{Chunk, ChunkKind, cut};
 use crate::config::{Config, slug};
 use crate::conflict::{CONFLICT, is_link, refuse_link};
 use crate::document_import::is_provenance;
+use crate::extra::ExtraText;
 use crate::head::check_extra;
 use crate::model::{Area, Record, State, check_links};
 use crate::stems::Stems;
@@ -49,6 +50,8 @@ pub struct Filter {
     pub area: Option<String>,
     /// Replaced records too.
     pub all: bool,
+    /// Only records that have every one of these.
+    pub extra: Vec<ExtraText>,
 }
 
 /// A new record.
@@ -330,7 +333,10 @@ impl Store {
         let mut st = self.conn.prepare(&sql)?;
         let rows = st.query_map(params![f.kind, f.area, f.all], row_record)?;
         let recs: Vec<(Record, i64)> = rows.collect::<rusqlite::Result<_>>()?;
-        recs.into_iter().map(|(r, _)| self.fill(r)).collect()
+        recs.into_iter()
+            .filter(|(r, _)| f.extra.iter().all(|x| x.is_in(&r.extra)))
+            .map(|(r, _)| self.fill(r))
+            .collect()
     }
 
     pub(crate) fn current(&self, key: &str) -> Result<Option<(Record, i64)>> {

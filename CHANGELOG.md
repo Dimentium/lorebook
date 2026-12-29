@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1+dk.2
+
+- `lb list`, `lb search` and `lb context` take `--extra NAME=TEXT`: only records with exactly this text in the extra field, or in
+  its list. It chooses before the limits and the budget; the mandatory rules of a context stay.
+- `lb search` and `lb context` take `--prefer-extra NAME=TEXT`: such records come before others that match about as well, and
+  the others stay. In a context they get the places and the budget first; its sections stay in their order.
+- lorebook-core: `ExtraText`, with `extra` in `Filter`, `Selection`, `Query` and `Ask`, and `prefer_extra` in the last three.
+  **This breaks Rust code** that writes one of these structs with every field: add `..Default::default()`, or the new
+  fields as `Vec::new()`. An empty list asks for nothing, so the results stay the same.
+- lorebook-core: after a `Store::deliver` with `Ask::extra`, the session knows the areas for this filter only. An ask with
+  another filter, or with none, still brings what the first one left out.
+
 ## 0.2.1+dk.1
 
 - This fork now has everything of lorebook 0.2.1, together with its own changes up to 0.2.0+dk.5.

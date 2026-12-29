@@ -91,7 +91,7 @@ mod tests {
         let block = sha(BLOCK.trim());
         assert_eq!(
             skill,
-            "c7bab2dc5bb43ca2f5d9291f18008b12cff8cf562845ca89a5a415d87156d932"
+            "1c9d63ebf3d4f9925929b1a6eb9963988a33ea99927a56a8ec2919c778e1e833"
         );
         assert_eq!(
             block,

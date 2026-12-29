@@ -1202,7 +1202,7 @@ impl Store {
         let specs = self.records(&Filter {
             kind: Some("spec".into()),
             area: Some(a.key.clone()),
-            all: false,
+            ..Filter::default()
         })?;
         texts.extend(specs.iter().map(record_text));
         Ok(Subject {

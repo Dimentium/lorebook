@@ -253,6 +253,8 @@ pub fn run(cli: Cli) -> Result<()> {
             all,
             limit,
             pending,
+            only,
+            prefer,
         } => {
             let c = open(dir)?;
             let text = words.join(" ");
@@ -263,6 +265,8 @@ pub fn run(cli: Cli) -> Result<()> {
                     areas: area,
                     all,
                     limit,
+                    extra: only.extra,
+                    prefer_extra: prefer.prefer_extra,
                     ..Query::default()
                 };
                 return git_cmd::search_pending(&o, dir, &c.store, &c.cfg, &q);
@@ -271,6 +275,8 @@ pub fn run(cli: Cli) -> Result<()> {
                 kind,
                 areas: area,
                 states: if all { States::Every } else { States::Active },
+                extra: only.extra,
+                prefer_extra: prefer.prefer_extra,
                 ..Selection::default()
             };
             let hits: Vec<_> = reader(c)?
@@ -294,6 +300,8 @@ pub fn run(cli: Cli) -> Result<()> {
             query,
             budget,
             decisions,
+            only,
+            prefer,
         } => {
             let c = open(dir)?;
             let cwd = start(dir)?;
@@ -315,6 +323,8 @@ pub fn run(cli: Cli) -> Result<()> {
                     query,
                     budget,
                     decisions,
+                    extra: only.extra,
+                    prefer_extra: prefer.prefer_extra,
                     ..Ask::default()
                 },
                 &others,
@@ -324,11 +334,16 @@ pub fn run(cli: Cli) -> Result<()> {
             o.whole(&json!(ctx), &ctx.render());
             Ok(())
         }
-        Cmd::List { kind, area, all } => {
+        Cmd::List { kind, area, all, only } => {
             let c = open(dir)?;
             // Conflicts have their own list; here only when asked for by kind.
             let links = kind.as_deref() == Some(CONFLICT) || c.cfg.conflict_kind().is_err();
-            let mut recs = c.store.records(&Filter { kind, area, all })?;
+            let mut recs = c.store.records(&Filter {
+                kind,
+                area,
+                all,
+                extra: only.extra,
+            })?;
             recs.retain(|r| links || r.kind != CONFLICT);
             let tokens = c.store.token_totals()?;
             let tok = |k: &str| tokens.get(k).copied().unwrap_or(0);
